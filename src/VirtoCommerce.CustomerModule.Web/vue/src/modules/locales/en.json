@@ -16,7 +16,8 @@
       "ASSETS": "Assets",
       "SHOW_CONTACT": "Show contact",
       "NO_CONTACT": "No contact",
-      "ICON": "Icon"
+      "ICON": "Icon",
+      "CONTACT": "Contact"
     },
     "CARDS": {
       "DETAILS": "Details",

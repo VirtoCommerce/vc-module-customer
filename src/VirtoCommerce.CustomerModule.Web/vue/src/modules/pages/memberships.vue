@@ -129,10 +129,11 @@ const toolbar = ref<IBladeToolbar[]>([
     permissions: "customer:delete",
     disabled: computed(() => !deletable.value.length),
     async clickHandler() {
-      if (!(await showConfirmation(t("CUSTOMER.ALERTS.DELETE_MEMBERSHIPS", { count: deletable.value.length })))) return;
-      await closeChildren();
-      await (await membershipApi()).delete(deletable.value.map((x) => x.id!));
-      await reload();
+      await closeChildren(async () => {
+        if (!(await showConfirmation(t("CUSTOMER.ALERTS.DELETE_MEMBERSHIPS", { count: deletable.value.length })))) return;
+        await (await membershipApi()).delete(deletable.value.map((x) => x.id!));
+        await reload();
+      });
     },
   },
 ]);

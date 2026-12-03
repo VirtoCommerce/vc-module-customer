@@ -390,16 +390,17 @@ async function remove(members: Member[]) {
   const what = Object.entries(counts)
     .map(([type, count]) => t(`CUSTOMER.ALERTS.DELETE_${type.toUpperCase()}`, { count }))
     .join(", ");
-  if (!(await showConfirmation(t("CUSTOMER.ALERTS.DELETE_CONFIRMATION", { what })))) return;
   // an open details blade of a deleted member would re-create it on Save (legacy closeChildrenBlades)
-  await closeChildren();
-  loading.value = true;
-  try {
-    await (await customerApi()).deleteMembers(members.map((x) => x.id!));
-    selection.value = [];
-  } finally {
-    await load();
-  }
+  await closeChildren(async () => {
+    if (!(await showConfirmation(t("CUSTOMER.ALERTS.DELETE_CONFIRMATION", { what })))) return;
+    loading.value = true;
+    try {
+      await (await customerApi()).deleteMembers(members.map((x) => x.id!));
+      selection.value = [];
+    } finally {
+      await load();
+    }
+  });
 }
 
 // lock / unlock / change role of the selected member inside the current organization (legacy org commands)

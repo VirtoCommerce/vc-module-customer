@@ -123,29 +123,30 @@ export function useMemberBlade(memberType: MemberType) {
 
   async function save() {
     // address and SEO blades edit by list index, which the reload below reorders (legacy closeChildrenBlades)
-    await closeChildren();
-    loading.value = true;
-    try {
-      const client = await customerApi();
-      // the server takes a person's display name from fullName
-      // (and the Employee mapper only keeps a name the client sends)
-      if (memberType === "Contact" || memberType === "Employee") {
-        item.value.fullName ||= [item.value.firstName, item.value.lastName].filter(Boolean).join(" ");
-        item.value.name = item.value.fullName;
-      }
-      if (isNew.value) {
-        const created = await client.createMember(item.value);
-        form.setBaseline();
+    await closeChildren(async () => {
+      loading.value = true;
+      try {
+        const client = await customerApi();
+        // the server takes a person's display name from fullName
+        // (and the Employee mapper only keeps a name the client sends)
+        if (memberType === "Contact" || memberType === "Employee") {
+          item.value.fullName ||= [item.value.firstName, item.value.lastName].filter(Boolean).join(" ");
+          item.value.name = item.value.fullName;
+        }
+        if (isNew.value) {
+          const created = await client.createMember(item.value);
+          form.setBaseline();
+          callParent("reload");
+          await replaceWith({ name: MEMBER_TYPES[memberType].blade, param: created.id });
+          return;
+        }
+        await client.updateMember(item.value);
         callParent("reload");
-        await replaceWith({ name: MEMBER_TYPES[memberType].blade, param: created.id });
-        return;
+      } finally {
+        loading.value = false;
       }
-      await client.updateMember(item.value);
-      callParent("reload");
-    } finally {
-      loading.value = false;
-    }
-    await load();
+      await load();
+    });
   }
 
   const toolbar = ref<IBladeToolbar[]>([

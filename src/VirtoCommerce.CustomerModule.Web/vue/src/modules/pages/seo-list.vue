@@ -100,11 +100,12 @@ const toolbar = ref<IBladeToolbar[]>([
     permissions: "customer:update",
     disabled: computed(() => !selection.value.length),
     async clickHandler() {
-      if (!(await showConfirmation(t("CUSTOMER.ALERTS.DELETE_SEO", { count: selection.value.length })))) return;
-      await closeChildren();
-      await callParent("deleteSeo", selection.value.map((x) => x.index));
-      selection.value = [];
-      await load();
+      await closeChildren(async () => {
+        if (!(await showConfirmation(t("CUSTOMER.ALERTS.DELETE_SEO", { count: selection.value.length })))) return;
+        await callParent("deleteSeo", selection.value.map((x) => x.index));
+        selection.value = [];
+        await load();
+      });
     },
   },
 ]);
