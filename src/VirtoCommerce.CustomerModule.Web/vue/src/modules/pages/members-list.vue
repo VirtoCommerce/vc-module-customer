@@ -82,12 +82,11 @@
         :title="$t('CUSTOMER.PAGES.LIST.COLUMNS.STATUS')"
       >
         <template #body="{ data: member }">
-          <div
+          <VcStatus
             v-if="member.status"
-            class="dash-inline"
+            :variant="statusVariant(member.status)"
+            >{{ member.status }}</VcStatus
           >
-            <VcStatus :variant="statusVariant(member.status)">{{ member.status }}</VcStatus>
-          </div>
         </template>
       </VcColumn>
       <VcColumn
@@ -113,7 +112,6 @@
  *   useExtensionPoint("customer-members-toolbar").add({
  *     id: "my-command",
  *     priority: 10,                               // order among the added commands
- *     component: markRaw({ render: () => null }), // required by the framework type, not rendered
  *     meta: {
  *       title: "MYMODULE.COMMAND",                // i18n key or text
  *       icon: "lucide-download",
