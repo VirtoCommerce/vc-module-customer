@@ -14,7 +14,7 @@ import { placeSearchIndexWidget } from "./searchIndexWidget";
 // invite customers from a store (legacy: toolbar command on storeDetailController)
 registerExternalWidget({
   id: "CustomerStoreInvite",
-  title: "Invite customers",
+  title: "CUSTOMER.PAGES.LIST.TOOLBAR.INVITE",
   component: markRaw(StoreInviteWidget),
   targetBlades: ["StoreDetails"],
   isVisible: (blade) => !!blade?.param,
@@ -24,7 +24,7 @@ registerExternalWidget({
 // from that contact's own Accounts list
 registerExternalWidget({
   id: "CustomerAccountContact",
-  title: "Contact",
+  title: "CUSTOMER.WIDGETS.CONTACT",
   component: markRaw(AccountContactWidget),
   targetBlades: ["PlatformSecurityUserDetails"],
   isVisible: (blade) => !!blade?.param && !blade?.options?.fromContact,
@@ -33,7 +33,7 @@ registerExternalWidget({
 // the signed-in user's member icon (legacy iconWidget on 'userProfileDetail')
 registerExternalWidget({
   id: "CustomerProfileIcon",
-  title: "Icon",
+  title: "CUSTOMER.WIDGETS.ICON",
   component: markRaw(ProfileIconWidget),
   targetBlades: ["PlatformUserProfile"],
 });
