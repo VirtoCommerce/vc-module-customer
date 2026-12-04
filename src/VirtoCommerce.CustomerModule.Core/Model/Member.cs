@@ -104,6 +104,9 @@ namespace VirtoCommerce.CustomerModule.Core.Model
         {
             var result = MemberwiseClone() as Member;
 
+            result.Phones = Phones?.ToList();
+            result.Emails = Emails?.ToList();
+            result.Groups = Groups?.ToList();
             result.Notes = Notes?.Select(x => x.Clone()).OfType<Note>().ToList();
             result.Addresses = Addresses?.Select(x => x.Clone()).OfType<Address>().ToList();
             result.SeoInfos = SeoInfos?.Select(x => x.Clone()).OfType<SeoInfo>().ToList();
