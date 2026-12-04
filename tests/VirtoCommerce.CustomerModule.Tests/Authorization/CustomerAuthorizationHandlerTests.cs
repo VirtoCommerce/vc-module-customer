@@ -230,18 +230,39 @@ public class CustomerAuthorizationHandlerTests
     {
         // Arrange
         var stored = SetupStoredContact(TargetContactId, organizations: [OwnOrgId], userId: TargetUserId);
-        _membershipSearchServiceMock
-            .Setup(x => x.SearchAsync(It.Is<OrganizationMembershipSearchCriteria>(c => c.UserIds.Contains(TargetUserId)), It.IsAny<bool>()))
-            .ReturnsAsync(new OrganizationMembershipSearchResult
-            {
-                Results = [new OrganizationMembership { UserId = TargetUserId, OrganizationId = OwnOrgId, Status = membershipStatus }],
-            });
+        SetupTargetMembership(membershipStatus);
 
         // Act
         var succeeded = await AuthorizeScopedAsync(Permissions.Read, stored);
 
         // Assert
         Assert.Equal(expected, succeeded);
+    }
+
+    [Fact]
+    public async Task Read_MembershipWithoutStatus_UsesContactStatus()
+    {
+        // Arrange
+        var stored = SetupStoredContact(TargetContactId, organizations: [OwnOrgId], userId: TargetUserId);
+        stored.Status = ModuleConstants.MembershipStatuses.Invited;
+        SetupTargetMembership(membershipStatus: null);
+
+        // Act
+        var succeeded = await AuthorizeScopedAsync(Permissions.Read, stored);
+
+        // Assert
+        Assert.False(succeeded);
+    }
+
+    private void SetupTargetMembership(string membershipStatus)
+    {
+        _membershipSearchServiceMock
+            .Setup(x => x.SearchAsync(It.Is<OrganizationMembershipSearchCriteria>(c => c.UserIds.Contains(TargetUserId)), It.IsAny<bool>()))
+            .ReturnsAsync(new OrganizationMembershipSearchResult
+            {
+                TotalCount = 1,
+                Results = [new OrganizationMembership { UserId = TargetUserId, OrganizationId = OwnOrgId, Status = membershipStatus }],
+            });
     }
 
     [Fact]

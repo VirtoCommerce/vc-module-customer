@@ -52,12 +52,12 @@ namespace VirtoCommerce.CustomerModule.Data.Services
         }
 
         /// <summary>
-        /// Only a contact without user accounts can be resolved by its member id:
-        /// a person who has an account is resolved through their own user id.
+        /// A contact that has user accounts is resolved only through its own user id, never by its member id.
+        /// Other members (organizations, employees, contacts without accounts) can be resolved by member id.
         /// </summary>
         protected virtual bool CanResolveByMemberId(Member member)
         {
-            return member is Contact contact && contact.SecurityAccounts.IsNullOrEmpty();
+            return member != null && (member is not Contact contact || contact.SecurityAccounts.IsNullOrEmpty());
         }
     }
 }

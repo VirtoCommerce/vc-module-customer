@@ -24,8 +24,6 @@ namespace VirtoCommerce.CustomerModule.Web.Authorization
     public sealed class
         CustomerAuthorizationHandler : PermissionAuthorizationHandlerBase<CustomerAuthorizationRequirement>
     {
-        private const int MaxMembershipsToCheck = 1000;
-
         private readonly MvcNewtonsoftJsonOptions _jsonOptions;
         private readonly Func<UserManager<ApplicationUser>> _userManagerFactory;
         private readonly IMemberService _memberService;
@@ -168,19 +166,19 @@ namespace VirtoCommerce.CustomerModule.Web.Authorization
                 return true;
             }
 
-            var memberships = (await _organizationMembershipSearchService.SearchAsync(new OrganizationMembershipSearchCriteria
+            var memberships = await _organizationMembershipSearchService.SearchAllNoCloneAsync(new OrganizationMembershipSearchCriteria
             {
                 UserIds = userIds,
                 OrganizationIds = organizationIds,
-                Take = MaxMembershipsToCheck,
-            })).Results;
+            });
 
             return organizationIds.Any(organizationId =>
             {
                 var organizationMemberships = memberships.Where(x => x.OrganizationId.EqualsIgnoreCase(organizationId)).ToList();
 
                 return organizationMemberships.Count == 0 ||
-                       organizationMemberships.Any(x => !ModuleConstants.MembershipStatuses.IsBlocking(x.Status));
+                       organizationMemberships.Any(x => !ModuleConstants.MembershipStatuses.IsBlocking(
+                           OrganizationMembership.ResolveEffectiveStatus(x.Status, contact.Status)));
             });
         }
 

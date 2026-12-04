@@ -233,16 +233,19 @@ namespace VirtoCommerce.CustomerModule.Tests
         }
 
         [Fact]
-        public async Task ResolveMemberByIdAsync_UnknownUserId_Organization_ReturnsNull()
+        public async Task ResolveMemberByIdAsync_UnknownUserId_OrganizationOrEmployee_ReturnsMember()
         {
             //Arrange
-            var resolver = CreateResolverWithoutUser(new Organization { Id = "member-1" });
+            var organization = new Organization { Id = "org-1" };
+            var employee = new Employee { Id = "employee-1", SecurityAccounts = [new ApplicationUser { Id = OtherUserId }] };
 
             //Act
-            var result = await resolver.ResolveMemberByIdAsync("member-1");
+            var organizationResult = await CreateResolverWithoutUser(organization).ResolveMemberByIdAsync("org-1");
+            var employeeResult = await CreateResolverWithoutUser(employee).ResolveMemberByIdAsync("employee-1");
 
             //Assert
-            Assert.Null(result);
+            Assert.Same(organization, organizationResult);
+            Assert.Same(employee, employeeResult);
         }
 
         [Fact]
