@@ -97,14 +97,13 @@ namespace VirtoCommerce.CustomerModule.Data.Handlers
 
         protected virtual async Task DeleteMembershipsAsync(string userId)
         {
-            var searchResult = await organizationMembershipSearchService.SearchAsync(
+            var memberships = await organizationMembershipSearchService.SearchAllNoCloneAsync(
                 new OrganizationMembershipSearchCriteria
                 {
                     UserId = userId,
-                    Take = int.MaxValue
                 });
 
-            var ids = searchResult?.Results?
+            var ids = memberships
                 .Select(m => m.Id)
                 .Where(id => !string.IsNullOrEmpty(id))
                 .ToList();
@@ -119,15 +118,14 @@ namespace VirtoCommerce.CustomerModule.Data.Handlers
 
         protected virtual async Task DeleteMembershipsForOrgsAsync(string userId, IList<string> organizationIds)
         {
-            var searchResult = await organizationMembershipSearchService.SearchAsync(
+            var memberships = await organizationMembershipSearchService.SearchAllNoCloneAsync(
                 new OrganizationMembershipSearchCriteria
                 {
                     UserId = userId,
-                    Take = int.MaxValue
                 });
 
             var orgIdSet = new HashSet<string>(organizationIds, StringComparer.OrdinalIgnoreCase);
-            var ids = searchResult?.Results?
+            var ids = memberships
                 .Where(m => orgIdSet.Contains(m.OrganizationId ?? string.Empty))
                 .Select(m => m.Id)
                 .Where(id => !string.IsNullOrEmpty(id))
