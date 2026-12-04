@@ -35,6 +35,8 @@ public class InviteCustomerService : IInviteCustomerService
 
     protected virtual int MaxUrlSuffixLength => 256;
 
+    private const string AllowedUrlSuffixSymbols = "-_.~/";
+
     private const string InvalidUrlSuffixDescription = "UrlSuffix must be a relative path of letters, digits and the characters - _ . ~ /";
 
     private readonly IMemberService _memberService;
@@ -774,7 +776,7 @@ public class InviteCustomerService : IInviteCustomerService
 
     private static bool IsAllowedUrlSuffixChar(char c)
     {
-        return char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or '~' or '/';
+        return char.IsAsciiLetterOrDigit(c) || AllowedUrlSuffixSymbols.Contains(c);
     }
 
     protected class StoreResult

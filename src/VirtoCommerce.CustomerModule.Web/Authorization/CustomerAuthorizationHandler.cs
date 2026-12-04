@@ -126,26 +126,47 @@ namespace VirtoCommerce.CustomerModule.Web.Authorization
         /// </summary>
         private async Task<bool> IsContactInScopeAsync(Contact contact, IList<string> scope)
         {
-            var storedContact = contact.IsTransient()
-                ? null
-                : await _memberService.GetByIdAsync(contact.Id, responseGroup: null, memberType: nameof(Contact)) as Contact;
-
+            var storedContact = await GetStoredContactAsync(contact);
             if (storedContact != null && !await IsStoredContactReachableAsync(storedContact, scope))
             {
                 return false;
             }
 
-            var storedOrganizationIds = storedContact?.Organizations ?? [];
-            var storedAssociatedOrganizationIds = storedContact?.AssociatedOrganizations ?? [];
+            var storedRelations = GetRelations(storedContact);
+            var newRelations = GetNewRelations(contact, storedRelations);
 
-            // Relations are saved only when at least one of the lists is sent; then a missing list means "empty".
-            var relationsSent = contact.Organizations != null || contact.AssociatedOrganizations != null;
-            var newOrganizationIds = relationsSent ? contact.Organizations ?? [] : storedOrganizationIds;
-            var newAssociatedOrganizationIds = relationsSent ? contact.AssociatedOrganizations ?? [] : storedAssociatedOrganizationIds;
+            return newRelations.OrganizationIds.Any(scope.ContainsIgnoreCase) &&
+                   GetChangedIds(storedRelations.OrganizationIds, newRelations.OrganizationIds).All(scope.ContainsIgnoreCase) &&
+                   GetChangedIds(storedRelations.AssociatedOrganizationIds, newRelations.AssociatedOrganizationIds).Count == 0;
+        }
 
-            return newOrganizationIds.Any(scope.ContainsIgnoreCase) &&
-                   GetChangedIds(storedOrganizationIds, newOrganizationIds).All(scope.ContainsIgnoreCase) &&
-                   !GetChangedIds(storedAssociatedOrganizationIds, newAssociatedOrganizationIds).Any();
+        private async Task<Contact> GetStoredContactAsync(Contact contact)
+        {
+            if (contact.IsTransient())
+            {
+                return null;
+            }
+
+            return await _memberService.GetByIdAsync(contact.Id, responseGroup: null, memberType: nameof(Contact)) as Contact;
+        }
+
+        private static (IList<string> OrganizationIds, IList<string> AssociatedOrganizationIds) GetRelations(Contact contact)
+        {
+            return (contact?.Organizations ?? [], contact?.AssociatedOrganizations ?? []);
+        }
+
+        /// <summary>
+        /// Relations are saved only when at least one of the lists is sent; then a missing list means "empty".
+        /// </summary>
+        private static (IList<string> OrganizationIds, IList<string> AssociatedOrganizationIds) GetNewRelations(
+            Contact contact, (IList<string> OrganizationIds, IList<string> AssociatedOrganizationIds) storedRelations)
+        {
+            if (contact.Organizations == null && contact.AssociatedOrganizations == null)
+            {
+                return storedRelations;
+            }
+
+            return (contact.Organizations ?? [], contact.AssociatedOrganizations ?? []);
         }
 
         /// <summary>
@@ -182,7 +203,7 @@ namespace VirtoCommerce.CustomerModule.Web.Authorization
             });
         }
 
-        private static IEnumerable<string> GetChangedIds(IEnumerable<string> oldIds, IEnumerable<string> newIds)
+        private static HashSet<string> GetChangedIds(IEnumerable<string> oldIds, IEnumerable<string> newIds)
         {
             var oldSet = new HashSet<string>(oldIds.Where(x => !string.IsNullOrEmpty(x)), StringComparer.OrdinalIgnoreCase);
             var newSet = new HashSet<string>(newIds.Where(x => !string.IsNullOrEmpty(x)), StringComparer.OrdinalIgnoreCase);
