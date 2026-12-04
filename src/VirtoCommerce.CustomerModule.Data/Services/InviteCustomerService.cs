@@ -33,7 +33,9 @@ public class InviteCustomerService : IInviteCustomerService
 
     public virtual string ExistingUserInviteUrlSuffix => "/account/dashboard";
 
-    protected virtual int MaxUrlSuffixLength => 256;
+    private const int DefaultMaxUrlSuffixLength = 256;
+
+    protected virtual int MaxUrlSuffixLength => DefaultMaxUrlSuffixLength;
 
     private const string AllowedUrlSuffixSymbols = "-_.~/";
 
