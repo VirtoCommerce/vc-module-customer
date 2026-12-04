@@ -33,6 +33,10 @@ public class InviteCustomerService : IInviteCustomerService
 
     public virtual string ExistingUserInviteUrlSuffix => "/account/dashboard";
 
+    protected const int MaxUrlSuffixLength = 256;
+
+    private const string InvalidUrlSuffixDescription = "UrlSuffix must be a relative path of letters, digits and the characters - _ . ~ /";
+
     private readonly IMemberService _memberService;
     private readonly IStoreService _storeService;
     private readonly INotificationSearchService _notificationSearchService;
@@ -140,6 +144,19 @@ public class InviteCustomerService : IInviteCustomerService
                     {
                         Code = "UserAlreadyExists",
                         Description = $"User with email '{email}' already exists",
+                        Parameter = email,
+                        Email = email,
+                    });
+
+                    continue;
+                }
+
+                if (!CanInviteExistingUser(existingUser, email))
+                {
+                    result.Errors.Add(new InviteCustomerError
+                    {
+                        Code = "UserEmailNotConfirmed",
+                        Description = $"The account for '{email}' has no confirmed email address",
                         Parameter = email,
                         Email = email,
                     });
@@ -340,6 +357,15 @@ public class InviteCustomerService : IInviteCustomerService
         return user;
     }
 
+    /// <summary>
+    /// An existing account is invited only when the invited email is its own confirmed email,
+    /// so an invitation cannot be bound to an account that does not own the mailbox.
+    /// </summary>
+    protected virtual bool CanInviteExistingUser(ApplicationUser existingUser, string email)
+    {
+        return existingUser.EmailConfirmed && existingUser.Email.EqualsIgnoreCase(email);
+    }
+
     protected virtual async Task<List<InviteCustomerError>> InviteExistingUserToOrganization(
         ApplicationUser existingUser,
         InviteCustomerRequest request,
@@ -389,7 +415,7 @@ public class InviteCustomerService : IInviteCustomerService
                     new InviteCustomerError
                     {
                         Code = "InvalidUrlSuffix",
-                        Description = "UrlSuffix must be a relative path.",
+                        Description = InvalidUrlSuffixDescription,
                         Parameter = urlSuffix,
                     }
                 ];
@@ -527,11 +553,8 @@ public class InviteCustomerService : IInviteCustomerService
             return result;
         }
 
-        IList<string> allowedRoleIds = null;
-        if (!string.IsNullOrEmpty(organizationId))
-        {
-            allowedRoleIds = await _companyMemberRoleService.GetAllowedRoleIdsAsync(storeId);
-        }
+        // The whitelist applies to every invite: without an organization the roles are assigned to the account globally.
+        var allowedRoleIds = await _companyMemberRoleService.GetAllowedRoleIdsAsync(storeId);
 
         using var roleManager = _roleManagerFactory();
 
@@ -551,7 +574,7 @@ public class InviteCustomerService : IInviteCustomerService
                 return result;
             }
 
-            if (allowedRoleIds != null && !allowedRoleIds.IsRoleAllowed(role))
+            if (!allowedRoleIds.IsRoleAllowed(role))
             {
                 result.Errors.Add(new InviteCustomerError
                 {
@@ -615,7 +638,7 @@ public class InviteCustomerService : IInviteCustomerService
                     new InviteCustomerError
                     {
                         Code = "InvalidUrlSuffix",
-                        Description = "UrlSuffix must be a relative path.",
+                        Description = InvalidUrlSuffixDescription,
                         Parameter = urlSuffix,
                     }
                 ];
@@ -732,11 +755,26 @@ public class InviteCustomerService : IInviteCustomerService
 
     private static bool IsDuplicateMembershipException(Exception ex) => ex is InvalidOperationException;
 
-    private static bool IsValidUrlSuffix(string urlSuffix)
+    /// <summary>
+    /// The suffix is appended to the store URL, so only a plain relative path is accepted:
+    /// letters, digits and "-_.~/", without "//" or "..".
+    /// </summary>
+    protected virtual bool IsValidUrlSuffix(string urlSuffix)
     {
-        return string.IsNullOrEmpty(urlSuffix) ||
-            (!urlSuffix.StartsWith("//", StringComparison.Ordinal) &&
-             urlSuffix.IndexOfAny(['"', '<', '>', ':', '\r', '\n']) < 0);
+        if (string.IsNullOrEmpty(urlSuffix))
+        {
+            return true;
+        }
+
+        return urlSuffix.Length <= MaxUrlSuffixLength &&
+               urlSuffix.All(IsAllowedUrlSuffixChar) &&
+               !urlSuffix.Contains("//", StringComparison.Ordinal) &&
+               !urlSuffix.Contains("..", StringComparison.Ordinal);
+    }
+
+    private static bool IsAllowedUrlSuffixChar(char c)
+    {
+        return char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or '~' or '/';
     }
 
     protected class StoreResult

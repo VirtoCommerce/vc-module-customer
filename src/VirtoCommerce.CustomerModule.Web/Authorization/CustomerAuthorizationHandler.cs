@@ -1,31 +1,44 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using VirtoCommerce.CustomerModule.Core;
 using VirtoCommerce.CustomerModule.Core.Model;
 using VirtoCommerce.CustomerModule.Core.Model.Search;
 using VirtoCommerce.CustomerModule.Core.Services;
+using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Platform.Security.Authorization;
 
 namespace VirtoCommerce.CustomerModule.Web.Authorization
 {
+    /// <summary>
+    /// Authorizes callers whose customer permission is limited by <see cref="AssociatedOrganizationsOnlyScope"/>.
+    /// A member is checked against its stored state (loaded by Id), not only against the state sent by the caller.
+    /// </summary>
     public sealed class
         CustomerAuthorizationHandler : PermissionAuthorizationHandlerBase<CustomerAuthorizationRequirement>
     {
+        private const int MaxMembershipsToCheck = 1000;
+
         private readonly MvcNewtonsoftJsonOptions _jsonOptions;
         private readonly Func<UserManager<ApplicationUser>> _userManagerFactory;
         private readonly IMemberService _memberService;
+        private readonly IOrganizationMembershipSearchService _organizationMembershipSearchService;
 
         public CustomerAuthorizationHandler(IOptions<MvcNewtonsoftJsonOptions> jsonOptions,
-            Func<UserManager<ApplicationUser>> userManagerFactory, IMemberService memberService)
+            Func<UserManager<ApplicationUser>> userManagerFactory, IMemberService memberService,
+            IOrganizationMembershipSearchService organizationMembershipSearchService)
         {
             _jsonOptions = jsonOptions.Value;
             _userManagerFactory = userManagerFactory;
             _memberService = memberService;
+            _organizationMembershipSearchService = organizationMembershipSearchService;
         }
 
         protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context,
@@ -39,79 +52,145 @@ namespace VirtoCommerce.CustomerModule.Web.Authorization
             }
 
             var userPermission = context.User.FindPermission(requirement.Permission, _jsonOptions.SerializerSettings);
-            if (userPermission == null)
+            if (userPermission?.AssignedScopes.OfType<AssociatedOrganizationsOnlyScope>().Any() != true)
             {
                 return;
             }
 
-            var associatedOrganizationsOnlyScope = userPermission.AssignedScopes.OfType<AssociatedOrganizationsOnlyScope>().FirstOrDefault();
-            if (associatedOrganizationsOnlyScope == null)
+            var associatedOrganizationIds = await GetAssociatedOrganizationIdsAsync(context.User);
+
+            // An empty scope grants nothing: it must never turn into "no filter".
+            if (associatedOrganizationIds.Count == 0)
             {
                 return;
             }
 
+            if (await IsResourceInScopeAsync(context.Resource, associatedOrganizationIds))
+            {
+                context.Succeed(requirement);
+            }
+        }
+
+        private async Task<IList<string>> GetAssociatedOrganizationIdsAsync(ClaimsPrincipal principal)
+        {
             using var userManager = _userManagerFactory();
-            var currentUser = await userManager.GetUserAsync(context.User);
-            if (string.IsNullOrEmpty(currentUser.MemberId))
+            var currentUser = await userManager.GetUserAsync(principal);
+            if (string.IsNullOrEmpty(currentUser?.MemberId))
             {
-                return;
+                return [];
             }
 
-            var currentContact = (Contact)await _memberService.GetByIdAsync(currentUser.MemberId);
-            switch (context.Resource)
+            var currentContact = await _memberService.GetByIdAsync(currentUser.MemberId) as Contact;
+
+            return currentContact?.AssociatedOrganizations ?? [];
+        }
+
+        private async Task<bool> IsResourceInScopeAsync(object resource, IList<string> scope)
+        {
+            switch (resource)
             {
                 case MembersSearchCriteria criteria when criteria.MemberIds?.Length > 0:
-                    {
-                        if (criteria.MemberIds.All(x => currentContact.AssociatedOrganizations.Contains(x)))
-                        {
-                            context.Succeed(requirement);
-                        }
-
-                        break;
-                    }
+                    return criteria.MemberIds.All(scope.ContainsIgnoreCase);
                 case MembersSearchCriteria criteria:
-                    criteria.ObjectIds = currentContact.AssociatedOrganizations;
-                    context.Succeed(requirement);
-                    break;
+                    criteria.ObjectIds = scope;
+                    return true;
                 case Member[] members:
+                    foreach (var member in members)
                     {
-                        if (members.All(x => (((x is Organization org) && IsOrganizationInAssociatedOrganizations(currentContact, org))
-                            || ((x is Contact contact) && IsContactHasAssociatedOrganization(currentContact, contact)))))
+                        if (!await IsMemberInScopeAsync(member, scope))
                         {
-                            context.Succeed(requirement);
+                            return false;
                         }
-
-                        break;
                     }
-                case Organization organization:
-                    {
-                        if (IsOrganizationInAssociatedOrganizations(currentContact, organization))
-                        {
-                            context.Succeed(requirement);
-                        }
 
-                        break;
-                    }
-                case Contact contact:
-                    {
-                        if (IsContactHasAssociatedOrganization(currentContact, contact))
-                        {
-                            context.Succeed(requirement);
-                        }
-
-                        break;
-                    }
+                    return true;
+                case Member member:
+                    return await IsMemberInScopeAsync(member, scope);
+                default:
+                    return false;
             }
         }
 
-        private bool IsOrganizationInAssociatedOrganizations(Contact contact, Organization organization)
+        private Task<bool> IsMemberInScopeAsync(Member member, IList<string> scope)
         {
-            return contact.AssociatedOrganizations.Contains(organization.Id);
+            return member switch
+            {
+                Organization organization => Task.FromResult(scope.ContainsIgnoreCase(organization.Id)),
+                Contact contact => IsContactInScopeAsync(contact, scope),
+                _ => Task.FromResult(false),
+            };
         }
 
-        private bool IsContactHasAssociatedOrganization(Contact currentContact, Contact checkingContact)
+        /// <summary>
+        /// The stored contact must be reachable through the scope, the new state must stay reachable,
+        /// every organization added or removed must be inside the scope,
+        /// and the associated organizations (which define a scope) cannot be changed by a scoped caller.
+        /// </summary>
+        private async Task<bool> IsContactInScopeAsync(Contact contact, IList<string> scope)
         {
-            return currentContact.AssociatedOrganizations.Any(o => checkingContact.Organizations.Contains(o));
+            var storedContact = contact.IsTransient()
+                ? null
+                : await _memberService.GetByIdAsync(contact.Id, responseGroup: null, memberType: nameof(Contact)) as Contact;
+
+            if (storedContact != null && !await IsStoredContactReachableAsync(storedContact, scope))
+            {
+                return false;
+            }
+
+            var storedOrganizationIds = storedContact?.Organizations ?? [];
+            var storedAssociatedOrganizationIds = storedContact?.AssociatedOrganizations ?? [];
+
+            // Relations are saved only when at least one of the lists is sent; then a missing list means "empty".
+            var relationsSent = contact.Organizations != null || contact.AssociatedOrganizations != null;
+            var newOrganizationIds = relationsSent ? contact.Organizations ?? [] : storedOrganizationIds;
+            var newAssociatedOrganizationIds = relationsSent ? contact.AssociatedOrganizations ?? [] : storedAssociatedOrganizationIds;
+
+            return newOrganizationIds.Any(scope.ContainsIgnoreCase) &&
+                   GetChangedIds(storedOrganizationIds, newOrganizationIds).All(scope.ContainsIgnoreCase) &&
+                   !GetChangedIds(storedAssociatedOrganizationIds, newAssociatedOrganizationIds).Any();
+        }
+
+        /// <summary>
+        /// An organization gives access to a stored contact only when the contact's membership in it
+        /// is not pending or ended (Invited, Rejected, Deleted). Contacts without memberships are checked by their organizations only.
+        /// </summary>
+        private async Task<bool> IsStoredContactReachableAsync(Contact contact, IList<string> scope)
+        {
+            var organizationIds = (contact.Organizations ?? []).Where(scope.ContainsIgnoreCase).ToList();
+            if (organizationIds.Count == 0)
+            {
+                return false;
+            }
+
+            var userIds = (contact.SecurityAccounts ?? []).Select(x => x.Id).Where(x => !string.IsNullOrEmpty(x)).ToList();
+            if (userIds.Count == 0)
+            {
+                return true;
+            }
+
+            var memberships = (await _organizationMembershipSearchService.SearchAsync(new OrganizationMembershipSearchCriteria
+            {
+                UserIds = userIds,
+                OrganizationIds = organizationIds,
+                Take = MaxMembershipsToCheck,
+            })).Results;
+
+            return organizationIds.Any(organizationId =>
+            {
+                var organizationMemberships = memberships.Where(x => x.OrganizationId.EqualsIgnoreCase(organizationId)).ToList();
+
+                return organizationMemberships.Count == 0 ||
+                       organizationMemberships.Any(x => !ModuleConstants.MembershipStatuses.IsBlocking(x.Status));
+            });
+        }
+
+        private static IEnumerable<string> GetChangedIds(IEnumerable<string> oldIds, IEnumerable<string> newIds)
+        {
+            var oldSet = new HashSet<string>(oldIds.Where(x => !string.IsNullOrEmpty(x)), StringComparer.OrdinalIgnoreCase);
+            var newSet = new HashSet<string>(newIds.Where(x => !string.IsNullOrEmpty(x)), StringComparer.OrdinalIgnoreCase);
+            newSet.SymmetricExceptWith(oldSet);
+
+            return newSet;
         }
     }
 }
