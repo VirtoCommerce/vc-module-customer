@@ -16,7 +16,8 @@
       "ASSETS": "Resurssit",
       "SHOW_CONTACT": "Näytä yhteystieto",
       "NO_CONTACT": "Ei yhteystietoa",
-      "ICON": "Kuvake"
+      "ICON": "Kuvake",
+      "CONTACT": "Yhteystieto"
     },
     "CARDS": {
       "DETAILS": "Tiedot",

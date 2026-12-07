@@ -505,12 +505,6 @@ function openAddress(index: number) {
 /* the design's blade body padding, as in the Orders details */
 .customer-form {
   padding: 20px 22px 36px;
-
-  /* let long select values shrink inside their column instead of overflowing the next one */
-  .vc-col,
-  .vc-select__field-wrapper {
-    min-width: 0;
-  }
 }
 
 .customer-card {
