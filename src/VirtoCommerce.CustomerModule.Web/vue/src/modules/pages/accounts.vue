@@ -83,21 +83,23 @@ const openAccount = (user: ApplicationUser) =>
 exposeToChildren({ reload });
 
 async function unlink() {
-  if (!(await showConfirmation(t("CUSTOMER.ALERTS.UNLINK_ACCOUNTS", { count: selection.value.length })))) return;
-  await closeChildren();
-  const client = await securityApi();
-  // in parallel, as the AngularJS blade did
-  const results = await Promise.all(selection.value.map((account) => client.update({ ...account, memberId: undefined })));
-  const errors = results.flatMap((r) => (r.succeeded ? [] : (r.errors ?? [])));
-  if (errors.length) setError(errors.join(", "));
-  await reload();
+  await closeChildren(async () => {
+    if (!(await showConfirmation(t("CUSTOMER.ALERTS.UNLINK_ACCOUNTS", { count: selection.value.length })))) return;
+    const client = await securityApi();
+    // in parallel, as the AngularJS blade did
+    const results = await Promise.all(selection.value.map((account) => client.update({ ...account, memberId: undefined })));
+    const errors = results.flatMap((r) => (r.succeeded ? [] : (r.errors ?? [])));
+    if (errors.length) setError(errors.join(", "));
+    await reload();
+  });
 }
 
 async function remove() {
-  if (!(await showConfirmation(t("CUSTOMER.ALERTS.DELETE_ACCOUNTS", { count: selection.value.length })))) return;
-  await closeChildren();
-  await (await securityApi()).delete(selection.value.map((x) => x.userName!));
-  await reload();
+  await closeChildren(async () => {
+    if (!(await showConfirmation(t("CUSTOMER.ALERTS.DELETE_ACCOUNTS", { count: selection.value.length })))) return;
+    await (await securityApi()).delete(selection.value.map((x) => x.userName!));
+    await reload();
+  });
 }
 
 const toolbar = ref<IBladeToolbar[]>([

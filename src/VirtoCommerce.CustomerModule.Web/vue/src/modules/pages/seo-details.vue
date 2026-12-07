@@ -115,8 +115,7 @@ const toolbar = ref<IBladeToolbar[]>([
     disabled: computed(() => !form.canSave.value),
     async clickHandler() {
       await callParent("saveSeo", { seo: { ...seo.value }, index });
-      form.setBaseline();
-      await closeSelf();
+      await closeSelf({ force: true });
     },
   },
   {

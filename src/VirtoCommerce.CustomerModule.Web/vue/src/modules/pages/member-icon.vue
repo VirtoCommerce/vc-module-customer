@@ -73,8 +73,7 @@ const toolbar = ref<IBladeToolbar[]>([
       loading.value = true;
       try {
         await (await customerApi()).updateMember(member.value);
-        form.setBaseline();
-        await closeSelf();
+        await closeSelf({ force: true });
       } finally {
         loading.value = false;
       }

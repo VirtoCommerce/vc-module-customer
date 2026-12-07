@@ -102,19 +102,10 @@ const { getPropertyValue, setPropertyValue, loadDictionaries } = useDynamicPrope
   },
 });
 
-// VcMultivalue (free-text multivalue) labels its chips by `title`, the values carry `value` (as in Catalog)
-const isFreeMultivalue = (p: DynamicObjectProperty) => !!p.isArray && !p.isDictionary;
-function valueOf(p: DynamicObjectProperty) {
-  const value = getPropertyValue(baseOf(p), currentLanguage.value);
-  return isFreeMultivalue(p) && Array.isArray(value)
-    ? value.map((v) => ({ ...(v as object), title: (v as { value?: unknown }).value }))
-    : value;
-}
+const valueOf = (p: DynamicObjectProperty) => getPropertyValue(baseOf(p), currentLanguage.value);
 
 function onChange(p: DynamicObjectProperty, ev: unknown) {
   const change = (ev && typeof ev === "object" && "value" in ev ? { ...ev } : { value: ev }) as { value: unknown };
-  if (isFreeMultivalue(p) && Array.isArray(change.value))
-    change.value = change.value.map(({ title, ...v }: { title?: unknown; value?: unknown }) => ({ ...v, value: v.value ?? title }));
   const base = toBase(p);
   setPropertyValue({ property: base, ...change } as Parameters<typeof setPropertyValue>[0]);
   p.values = (base.values ?? []).map((v) => ({
