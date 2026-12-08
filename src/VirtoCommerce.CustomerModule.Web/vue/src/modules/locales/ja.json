@@ -16,7 +16,8 @@
       "ASSETS": "リソース",
       "SHOW_CONTACT": "連絡先を表示",
       "NO_CONTACT": "連絡先なし",
-      "ICON": "アイコン"
+      "ICON": "アイコン",
+      "CONTACT": "連絡先"
     },
     "CARDS": {
       "DETAILS": "詳細",

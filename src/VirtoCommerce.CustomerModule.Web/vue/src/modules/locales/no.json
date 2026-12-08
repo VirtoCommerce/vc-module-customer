@@ -16,7 +16,8 @@
       "ASSETS": "Ressurser",
       "SHOW_CONTACT": "Vis kontakt",
       "NO_CONTACT": "Ingen kontakt",
-      "ICON": "Ikon"
+      "ICON": "Ikon",
+      "CONTACT": "Kontakt"
     },
     "CARDS": {
       "DETAILS": "Detaljer",

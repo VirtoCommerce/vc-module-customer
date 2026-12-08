@@ -16,7 +16,8 @@
       "ASSETS": "Ressources",
       "SHOW_CONTACT": "Afficher le contact",
       "NO_CONTACT": "Aucun contact",
-      "ICON": "Icône"
+      "ICON": "Icône",
+      "CONTACT": "Contact"
     },
     "CARDS": {
       "DETAILS": "Détails",

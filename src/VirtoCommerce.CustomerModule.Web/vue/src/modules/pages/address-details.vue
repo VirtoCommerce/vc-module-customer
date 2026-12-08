@@ -258,8 +258,7 @@ const toolbar = ref<IBladeToolbar[]>([
     disabled: computed(() => !form.canSave.value),
     async clickHandler() {
       await callParent("saveAddress", { address: { ...address.value }, index: index.value });
-      form.setBaseline();
-      await closeSelf();
+      await closeSelf({ force: true });
     },
   },
   {
@@ -277,8 +276,7 @@ const toolbar = ref<IBladeToolbar[]>([
     async clickHandler() {
       if (!(await showConfirmation(t("CUSTOMER.ALERTS.DELETE_ADDRESS")))) return;
       await callParent("deleteAddress", index.value);
-      form.setBaseline();
-      await closeSelf();
+      await closeSelf({ force: true });
     },
   },
 ]);
