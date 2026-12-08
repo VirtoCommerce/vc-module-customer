@@ -64,7 +64,7 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
                 DeepSearch = true,
                 Take = int.MaxValue
             };
-            if (!(await AuthorizeAsync(searchCriteria, ModuleConstants.Security.Permissions.Access)).Succeeded)
+            if (!(await AuthorizeAsync(searchCriteria, ModuleConstants.Security.Permissions.Read)).Succeeded)
             {
                 return Forbid();
             }
@@ -166,7 +166,8 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
         [Route("members")]
         public async Task<ActionResult<Member>> CreateMember([FromBody] Member member)
         {
-            if (!(await AuthorizeAsync(member, ModuleConstants.Security.Permissions.Create)).Succeeded)
+            if (!(await AuthorizeAsync(member, ModuleConstants.Security.Permissions.Create)).Succeeded ||
+                !await CanOverwriteExistingMembersAsync([member]))
             {
                 return Forbid();
             }
@@ -193,7 +194,8 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
         [Route("members/bulk")]
         public async Task<ActionResult<Member[]>> BulkCreateMembers([FromBody] Member[] members)
         {
-            if (!(await AuthorizeAsync(members, ModuleConstants.Security.Permissions.Create)).Succeeded)
+            if (!(await AuthorizeAsync(members, ModuleConstants.Security.Permissions.Create)).Succeeded ||
+                !await CanOverwriteExistingMembersAsync(members))
             {
                 return Forbid();
             }
@@ -318,24 +320,18 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
                 return NotFound();
             }
 
-            if (!(await AuthorizeAsync(member, ModuleConstants.Security.Permissions.Update)).Succeeded)
+            var (patchedMember, errorResult) = await ApplyPatchAsync(member, patchDocument);
+            if (errorResult != null)
             {
-                return Forbid();
+                return errorResult;
             }
 
-            patchDocument.ApplyTo(member, ModelState);
-
-            if (!ModelState.IsValid)
-            {
-                return BadRequest(ModelState);
-            }
-
-            if (HasDefaultBillingAndShippingAddress(member, out var actionResult))
+            if (HasDefaultBillingAndShippingAddress(patchedMember, out var actionResult))
             {
                 return actionResult;
             }
 
-            await _memberService.SaveChangesAsync([member]);
+            await _memberService.SaveChangesAsync([patchedMember]);
 
             return NoContent();
         }
@@ -396,7 +392,8 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
         [Route("contacts")]
         public async Task<ActionResult<Contact>> CreateContact([FromBody] Contact contact)
         {
-            if (!(await AuthorizeAsync(contact, ModuleConstants.Security.Permissions.Create)).Succeeded)
+            if (!(await AuthorizeAsync(contact, ModuleConstants.Security.Permissions.Create)).Succeeded ||
+                !await CanOverwriteExistingMembersAsync([contact]))
             {
                 return Forbid();
             }
@@ -411,7 +408,8 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
         [Route("contacts/bulk")]
         public async Task<ActionResult<Contact[]>> BulkCreateContacts([FromBody] Contact[] contacts)
         {
-            if (!(await AuthorizeAsync(contacts, ModuleConstants.Security.Permissions.Create)).Succeeded)
+            if (!(await AuthorizeAsync(contacts, ModuleConstants.Security.Permissions.Create)).Succeeded ||
+                !await CanOverwriteExistingMembersAsync(contacts))
             {
                 return Forbid();
             }
@@ -473,19 +471,13 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
                 return NotFound();
             }
 
-            if (!(await AuthorizeAsync(contact, ModuleConstants.Security.Permissions.Update)).Succeeded)
+            var (patchedContact, errorResult) = await ApplyPatchAsync(contact, patchDocument);
+            if (errorResult != null)
             {
-                return Forbid();
+                return errorResult;
             }
 
-            patchDocument.ApplyTo(contact, ModelState);
-
-            if (!ModelState.IsValid)
-            {
-                return BadRequest(ModelState);
-            }
-
-            await _memberService.SaveChangesAsync([contact]);
+            await _memberService.SaveChangesAsync([patchedContact]);
 
             return NoContent();
         }
@@ -580,7 +572,8 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
         [Route("organizations")]
         public async Task<ActionResult<Organization>> CreateOrganization([FromBody] Organization organization)
         {
-            if (!(await AuthorizeAsync(organization, ModuleConstants.Security.Permissions.Create)).Succeeded)
+            if (!(await AuthorizeAsync(organization, ModuleConstants.Security.Permissions.Create)).Succeeded ||
+                !await CanOverwriteExistingMembersAsync([organization]))
             {
                 return Forbid();
             }
@@ -596,7 +589,8 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
         [ProducesResponseType(typeof(void), StatusCodes.Status204NoContent)]
         public async Task<ActionResult<Organization[]>> BulkCreateOrganizations([FromBody] Organization[] organizations)
         {
-            if (!(await AuthorizeAsync(organizations, ModuleConstants.Security.Permissions.Create)).Succeeded)
+            if (!(await AuthorizeAsync(organizations, ModuleConstants.Security.Permissions.Create)).Succeeded ||
+                !await CanOverwriteExistingMembersAsync(organizations))
             {
                 return Forbid();
             }
@@ -732,25 +726,19 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
                 return BadRequest();
             }
 
-            var contact = await _memberService.GetByIdAsync(id, responseGroup: null, memberType: nameof(Organization)) as Organization;
-            if (contact == null)
+            var organization = await _memberService.GetByIdAsync(id, responseGroup: null, memberType: nameof(Organization)) as Organization;
+            if (organization == null)
             {
                 return NotFound();
             }
 
-            if (!(await AuthorizeAsync(contact, ModuleConstants.Security.Permissions.Update)).Succeeded)
+            var (patchedOrganization, errorResult) = await ApplyPatchAsync(organization, patchDocument);
+            if (errorResult != null)
             {
-                return Forbid();
+                return errorResult;
             }
 
-            patchDocument.ApplyTo(contact, ModelState);
-
-            if (!ModelState.IsValid)
-            {
-                return BadRequest(ModelState);
-            }
-
-            await _memberService.SaveChangesAsync([contact]);
+            await _memberService.SaveChangesAsync([patchedOrganization]);
 
             return NoContent();
         }
@@ -839,6 +827,11 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
         [Authorize(ModuleConstants.Security.Permissions.Create)]
         public async Task<ActionResult<Employee>> CreateEmployee([FromBody] Employee employee)
         {
+            if (!await CanOverwriteExistingMembersAsync([employee]))
+            {
+                return Forbid();
+            }
+
             await _memberService.SaveChangesAsync([employee]);
             return Ok(employee);
         }
@@ -851,6 +844,11 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
         [Authorize(ModuleConstants.Security.Permissions.Create)]
         public async Task<ActionResult<Employee[]>> BulkCreateEmployees([FromBody] Employee[] employees)
         {
+            if (!await CanOverwriteExistingMembersAsync(employees))
+            {
+                return Forbid();
+            }
+
             await _memberService.SaveChangesAsync(employees);
             return Ok(employees);
         }
@@ -945,6 +943,63 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
             }
 
             return hasDefaultBillingAndShippingAddress;
+        }
+
+        /// <summary>
+        /// Applies the patch to a copy of the member (the loaded instance can be shared through the cache)
+        /// and authorizes both the stored and the patched state. The member id and type cannot be patched.
+        /// </summary>
+        private async Task<(T PatchedMember, IActionResult ErrorResult)> ApplyPatchAsync<T>(T member, JsonPatchDocument<T> patchDocument)
+            where T : Member
+        {
+            if (!(await AuthorizeAsync(member, ModuleConstants.Security.Permissions.Update)).Succeeded)
+            {
+                return (null, Forbid());
+            }
+
+            var patchedMember = member.CloneTyped();
+            patchDocument.ApplyTo(patchedMember, ModelState);
+
+            if (!ModelState.IsValid)
+            {
+                return (null, BadRequest(ModelState));
+            }
+
+            if (patchedMember.Id != member.Id || patchedMember.MemberType != member.MemberType)
+            {
+                return (null, BadRequest("Member id and type cannot be changed"));
+            }
+
+            if (!(await AuthorizeAsync(patchedMember, ModuleConstants.Security.Permissions.Update)).Succeeded)
+            {
+                return (null, Forbid());
+            }
+
+            return (patchedMember, null);
+        }
+
+        /// <summary>
+        /// Create routes save members by Id, so a member that already exists would be overwritten.
+        /// Overwriting needs the update permission for that member.
+        /// </summary>
+        private async Task<bool> CanOverwriteExistingMembersAsync(Member[] members)
+        {
+            var ids = members.Where(x => !x.IsTransient()).Select(x => x.Id).Distinct().ToArray();
+            if (ids.Length == 0)
+            {
+                return true;
+            }
+
+            var existingMembers = await _memberService.GetByIdsAsync(ids, nameof(MemberResponseGroup.Default));
+            if (existingMembers.Length == 0)
+            {
+                return true;
+            }
+
+            var existingIds = existingMembers.Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var membersToOverwrite = members.Where(x => !x.IsTransient() && existingIds.Contains(x.Id)).ToArray();
+
+            return (await AuthorizeAsync(membersToOverwrite, ModuleConstants.Security.Permissions.Update)).Succeeded;
         }
 
         private Task<AuthorizationResult> AuthorizeAsync(object resource, string permission)

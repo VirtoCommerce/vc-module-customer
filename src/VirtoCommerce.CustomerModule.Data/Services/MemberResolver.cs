@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Identity;
 using VirtoCommerce.CustomerModule.Core.Model;
 using VirtoCommerce.CustomerModule.Core.Services;
 using VirtoCommerce.Platform.Core.Caching;
+using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Security;
 
 namespace VirtoCommerce.CustomerModule.Data.Services
@@ -37,16 +38,26 @@ namespace VirtoCommerce.CustomerModule.Data.Services
             using var userManager = userManagerFactory();
             var user = await userManager.FindByIdAsync(userId);
 
-            var memberId = user != null
-                ? user.MemberId
-                : userId;
-
-            if (string.IsNullOrEmpty(memberId))
+            if (user != null)
             {
-                return null;
+                return string.IsNullOrEmpty(user.MemberId)
+                    ? null
+                    : await memberService.GetByIdAsync(user.MemberId);
             }
 
-            return await memberService.GetByIdAsync(memberId);
+            // Legacy data can keep a contact id where a user id is expected.
+            var member = await memberService.GetByIdAsync(userId);
+
+            return CanResolveByMemberId(member) ? member : null;
+        }
+
+        /// <summary>
+        /// A contact that has user accounts is resolved only through its own user id, never by its member id.
+        /// Other members (organizations, employees, contacts without accounts) can be resolved by member id.
+        /// </summary>
+        protected virtual bool CanResolveByMemberId(Member member)
+        {
+            return member != null && (member is not Contact contact || contact.SecurityAccounts.IsNullOrEmpty());
         }
     }
 }
