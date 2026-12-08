@@ -107,7 +107,10 @@ public class OrganizationMembershipController(
             return BadRequest($"Status must be one of: {string.Join(", ", ModuleConstants.MembershipStatuses.ManuallySelectableStatuses)}.");
         }
 
+        // A membership always stays with its user and organization.
         membership.Id = id;
+        membership.UserId = existing.UserId;
+        membership.OrganizationId = existing.OrganizationId;
 
         await membershipService.SaveChangesAsync([membership]);
 

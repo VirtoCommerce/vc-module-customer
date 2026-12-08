@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Seo.Core.Models;
 
@@ -42,6 +43,15 @@ namespace VirtoCommerce.CustomerModule.Core.Model
 
 
         public override string ObjectType => typeof(Vendor).FullName;
+
+        public override object Clone()
+        {
+            var result = (Vendor)base.Clone();
+
+            result.SecurityAccounts = SecurityAccounts?.ToList();
+
+            return result;
+        }
 
     }
 }
