@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Security;
 
@@ -58,6 +59,17 @@ namespace VirtoCommerce.CustomerModule.Core.Model
             {
                 SecurityAccounts = null;
             }
+        }
+
+        public override object Clone()
+        {
+            var result = (Contact)base.Clone();
+
+            result.Organizations = Organizations?.ToList();
+            result.AssociatedOrganizations = AssociatedOrganizations?.ToList();
+            result.SecurityAccounts = SecurityAccounts?.ToList();
+
+            return result;
         }
     }
 }

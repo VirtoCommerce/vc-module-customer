@@ -218,6 +218,58 @@ namespace VirtoCommerce.CustomerModule.Tests
             Assert.All(results, x => Assert.Same(member, x));
         }
 
+        [Fact]
+        public async Task ResolveMemberByIdAsync_UnknownUserId_ContactWithAccount_ReturnsNull()
+        {
+            //Arrange
+            var contact = new Contact { Id = "member-1", SecurityAccounts = [new ApplicationUser { Id = OtherUserId }] };
+            var resolver = CreateResolverWithoutUser(contact);
+
+            //Act
+            var result = await resolver.ResolveMemberByIdAsync("member-1");
+
+            //Assert
+            Assert.Null(result);
+        }
+
+        [Fact]
+        public async Task ResolveMemberByIdAsync_UnknownUserId_OrganizationOrEmployee_ReturnsMember()
+        {
+            //Arrange
+            var organization = new Organization { Id = "org-1" };
+            var employee = new Employee { Id = "employee-1", SecurityAccounts = [new ApplicationUser { Id = OtherUserId }] };
+
+            //Act
+            var organizationResult = await CreateResolverWithoutUser(organization).ResolveMemberByIdAsync("org-1");
+            var employeeResult = await CreateResolverWithoutUser(employee).ResolveMemberByIdAsync("employee-1");
+
+            //Assert
+            Assert.Same(organization, organizationResult);
+            Assert.Same(employee, employeeResult);
+        }
+
+        [Fact]
+        public async Task ResolveMemberByIdAsync_UnknownUserId_ContactWithoutAccounts_ReturnsContact()
+        {
+            //Arrange
+            var contact = new Contact { Id = "member-1", SecurityAccounts = [] };
+            var resolver = CreateResolverWithoutUser(contact);
+
+            //Act
+            var result = await resolver.ResolveMemberByIdAsync("member-1");
+
+            //Assert
+            Assert.Same(contact, result);
+        }
+
+        private static MemberResolver CreateResolverWithoutUser(Member member)
+        {
+            var memberServiceMock = new Mock<IMemberService>();
+            memberServiceMock.Setup(x => x.GetByIdAsync(member.Id, null, null)).ReturnsAsync(member);
+
+            return new MemberResolver(memberServiceMock.Object, CreateUserManager, new Mock<IRequestScopedCacheAccessor>().Object);
+        }
+
         // Real platform cache instance (a plain object - nothing to dispose) behind a stub accessor.
         // Depending on the accessor rather than IHttpContextAccessor is what lets this be a one-liner
         // instead of a fabricated HttpContext wrapping a mocked IServiceProvider.

@@ -167,7 +167,7 @@ public class InviteCustomerServiceTests
                 TotalCount = 1,
             });
 
-        var existingUser = new ApplicationUser { Id = "user-1", Email = "existing@test.com", MemberId = "contact-1" };
+        var existingUser = new ApplicationUser { Id = "user-1", Email = "existing@test.com", EmailConfirmed = true, MemberId = "contact-1" };
         _userManagerMock.Setup(x => x.FindByEmailAsync("existing@test.com")).ReturnsAsync(existingUser);
 
         _membershipSearchServiceMock
@@ -220,7 +220,7 @@ public class InviteCustomerServiceTests
                 TotalCount = 1,
             });
 
-        var existingUser = new ApplicationUser { Id = "user-1", Email = "existing@test.com", MemberId = "contact-1" };
+        var existingUser = new ApplicationUser { Id = "user-1", Email = "existing@test.com", EmailConfirmed = true, MemberId = "contact-1" };
         _userManagerMock.Setup(x => x.FindByEmailAsync("existing@test.com")).ReturnsAsync(existingUser);
 
         _membershipSearchServiceMock
@@ -270,7 +270,7 @@ public class InviteCustomerServiceTests
                 TotalCount = 1,
             });
 
-        var existingUser = new ApplicationUser { Id = "user-1", Email = "existing@test.com", MemberId = "contact-1" };
+        var existingUser = new ApplicationUser { Id = "user-1", Email = "existing@test.com", EmailConfirmed = true, MemberId = "contact-1" };
         _userManagerMock.Setup(x => x.FindByEmailAsync("existing@test.com")).ReturnsAsync(existingUser);
 
         _membershipSearchServiceMock
@@ -635,7 +635,7 @@ public class InviteCustomerServiceTests
                 TotalCount = 1,
             });
 
-        var existingUser = new ApplicationUser { Id = "user-1", Email = "existing@test.com", MemberId = "contact-1" };
+        var existingUser = new ApplicationUser { Id = "user-1", Email = "existing@test.com", EmailConfirmed = true, MemberId = "contact-1" };
 
         _userManagerMock.Setup(x => x.FindByEmailAsync("existing@test.com")).ReturnsAsync(existingUser);
 
@@ -691,6 +691,161 @@ public class InviteCustomerServiceTests
         _membershipServiceMock.Verify(x => x.SetStatusAsync("m1", ModuleConstants.MembershipStatuses.Deleted), Times.Once);
     }
 
+    [Fact]
+    public async Task InviteCustomerAsyc_WithoutOrganization_DisallowedRole_ReturnsRoleNotAllowedError()
+    {
+        // Arrange
+        SetupStore();
+
+        _roleManagerMock.Setup(x => x.FindByNameAsync("Administrator"))
+            .ReturnsAsync(new Role { Id = "admin-role", Name = "Administrator" });
+
+        _companyMemberRoleServiceMock.Setup(x => x.GetAllowedRoleIdsAsync("store-1"))
+            .ReturnsAsync(["org-maintainer", "org-employee"]);
+
+        var service = BuildTestableService();
+
+        var request = new InviteCustomerRequest
+        {
+            StoreId = "store-1",
+            OrganizationId = null,
+            Emails = ["new@test.com"],
+            RoleIds = ["Administrator"],
+        };
+
+        // Act
+        var result = await service.InviteCustomerAsyc(request, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Errors, e => e.Code == "RoleNotAllowed" && e.Parameter == "Administrator");
+        _userManagerMock.Verify(x => x.CreateAsync(It.IsAny<ApplicationUser>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task InviteCustomerAsyc_ExistingUserWithUnconfirmedEmail_ReturnsError_AndDoesNotBindAccount()
+    {
+        // Arrange
+        SetupStore();
+        SetupOrganizationNotifications();
+
+        var existingUser = new ApplicationUser { Id = "user-1", Email = "existing@test.com", EmailConfirmed = false, MemberId = "contact-1" };
+        _userManagerMock.Setup(x => x.FindByEmailAsync("existing@test.com")).ReturnsAsync(existingUser);
+
+        var service = BuildTestableService();
+
+        var request = new InviteCustomerRequest
+        {
+            StoreId = "store-1",
+            OrganizationId = "org-1",
+            Emails = ["existing@test.com"],
+        };
+
+        // Act
+        var result = await service.InviteCustomerAsyc(request, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Errors, e => e.Code == "UserEmailNotConfirmed" && e.Email == "existing@test.com");
+        _membershipServiceMock.Verify(x => x.SaveChangesAsync(It.IsAny<IList<OrganizationMembership>>()), Times.Never);
+        _memberServiceMock.Verify(x => x.SaveChangesAsync(It.IsAny<Member[]>()), Times.Never);
+        _notificationSenderMock.Verify(x => x.ScheduleSendNotificationAsync(It.IsAny<Notification>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task InviteCustomerAsyc_ExistingUserFoundByUserNameWithAnotherEmail_ReturnsError_AndDoesNotBindAccount()
+    {
+        // Arrange
+        SetupStore();
+        SetupOrganizationNotifications();
+
+        var existingUser = new ApplicationUser { Id = "user-1", UserName = "invited@test.com", Email = "other@test.com", EmailConfirmed = true, MemberId = "contact-1" };
+        _userManagerMock.Setup(x => x.FindByEmailAsync("invited@test.com")).ReturnsAsync((ApplicationUser)null);
+        _userManagerMock.Setup(x => x.FindByNameAsync("invited@test.com")).ReturnsAsync(existingUser);
+
+        var service = BuildTestableService();
+
+        var request = new InviteCustomerRequest
+        {
+            StoreId = "store-1",
+            OrganizationId = "org-1",
+            Emails = ["invited@test.com"],
+        };
+
+        // Act
+        var result = await service.InviteCustomerAsyc(request, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Errors, e => e.Code == "UserEmailNotConfirmed");
+        _membershipServiceMock.Verify(x => x.SaveChangesAsync(It.IsAny<IList<OrganizationMembership>>()), Times.Never);
+        _notificationSenderMock.Verify(x => x.ScheduleSendNotificationAsync(It.IsAny<Notification>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("/confirm-invitation", true)]
+    [InlineData("/account/invite_v2/step.1~a", true)]
+    [InlineData("confirm-invitation", true)]
+    [InlineData("//evil.example", false)]
+    [InlineData("/a//b", false)]
+    [InlineData("/a/../b", false)]
+    [InlineData("/a?redirect=x", false)]
+    [InlineData("/a#b", false)]
+    [InlineData("https://evil.example", false)]
+    [InlineData("/a%2F%2Fb", false)]
+    [InlineData("/a b", false)]
+    [InlineData("/a\\b", false)]
+    [InlineData("/confirm\" onclick=\"x", false)]
+    public void IsValidUrlSuffix_AcceptsOnlyPlainRelativePaths(string urlSuffix, bool expected)
+    {
+        // Arrange
+        var service = BuildTestableService();
+
+        // Act
+        var result = service.InvokeIsValidUrlSuffix(urlSuffix);
+
+        // Assert
+        Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void IsValidUrlSuffix_TooLong_IsRejected()
+    {
+        // Arrange
+        var service = BuildTestableService();
+
+        // Act & Assert
+        Assert.True(service.InvokeIsValidUrlSuffix("/" + new string('a', 255)));
+        Assert.False(service.InvokeIsValidUrlSuffix("/" + new string('a', 256)));
+    }
+
+    private void SetupStore()
+    {
+        var store = new Store { Id = "store-1", Url = "https://store.test", Email = "store@test.com" };
+        _storeServiceMock.Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
+            .ReturnsAsync([store]);
+    }
+
+    private void SetupOrganizationNotifications()
+    {
+        _notificationSearchServiceMock
+            .Setup(x => x.SearchNotificationsAsync(It.Is<NotificationSearchCriteria>(
+                c => c.NotificationType == typeof(OrganizationInviteExistingUserEmailNotification).Name)))
+            .ReturnsAsync(new NotificationSearchResult
+            {
+                Results = [new OrganizationInviteExistingUserEmailNotification()],
+                TotalCount = 1,
+            });
+        _notificationSearchServiceMock
+            .Setup(x => x.SearchNotificationsAsync(It.Is<NotificationSearchCriteria>(
+                c => c.NotificationType == typeof(OrganizationInviteNewUserEmailNotification).Name)))
+            .ReturnsAsync(new NotificationSearchResult
+            {
+                Results = [new OrganizationInviteNewUserEmailNotification()],
+                TotalCount = 1,
+            });
+    }
+
     private TestableInviteCustomerService BuildTestableService() =>
         new(
             _memberServiceMock.Object,
@@ -726,5 +881,8 @@ public class InviteCustomerServiceTests
         public Task InvokeCreateOrganizationMembershipAsync(
             ApplicationUser user, string organizationId, List<Role> roles)
             => CreateOrganizationMembershipAsync(user, organizationId, roles);
+
+        public bool InvokeIsValidUrlSuffix(string urlSuffix)
+            => IsValidUrlSuffix(urlSuffix);
     }
 }

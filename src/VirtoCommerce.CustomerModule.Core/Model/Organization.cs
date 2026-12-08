@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using VirtoCommerce.Platform.Core.Common;
 
 namespace VirtoCommerce.CustomerModule.Core.Model
@@ -28,6 +29,15 @@ namespace VirtoCommerce.CustomerModule.Core.Model
             {
                 Roles = null;
             }
+        }
+
+        public override object Clone()
+        {
+            var result = (Organization)base.Clone();
+
+            result.Roles = Roles?.Select(x => x.Clone()).OfType<OrganizationRole>().ToList();
+
+            return result;
         }
     }
 }
