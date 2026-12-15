@@ -110,8 +110,8 @@ All settings live under the `Customer` group:
 | `Customer.ExportImport.PageSize` | int | `50` | Batch size for bulk export/import |
 | `Customer.Search.EventBasedIndexation.Enable` | bool | `true` | Reindex members on `MemberChangedEvent` |
 | `VirtoCommerce.Search.IndexingJobs.IndexationDate.Member` | datetime | — | Last-successful indexation timestamp (maintained by jobs) |
-| `Customer.OrganizationRolesWhitelist` | dict | empty | Roles that can be assigned to organizations (role names or ids). Empty: any role |
-| `Customer.MembershipRolesWhitelist` | dict | `Organization employee`, `Purchasing agent`, `Organization maintainer` | Roles that can be assigned to organization memberships and in invitations (role names or ids). Empty: any role |
+| `Customer.OrganizationRolesWhitelist` | dict | empty | Roles that can be assigned to organizations (role names or ids). Limits the API once saved in the settings; not saved or empty: any role |
+| `Customer.MembershipRolesWhitelist` | dict | `Organization employee`, `Purchasing agent`, `Organization maintainer` | Roles offered and allowed in invitations (also per store; an empty list allows no role there). Limits organization memberships saved through the API once saved in the settings at platform level; the default values alone do not |
 
 ### Permissions (`Core/ModuleConstants.cs`)
 
@@ -133,9 +133,10 @@ Scope `AssociatedOrganizationsOnlyScope` can be attached to any of the above to 
 Roles stored on an organization (`Organization.Roles`) or on an organization membership (`OrganizationMembership.Roles`) add their permissions to the access token a member gets for that organization. Changing them is therefore a change of access, checked on the server for every REST route that saves them (`/api/members`, `/api/organizations` with their bulk and PATCH variants, `/api/customer/organization-memberships`):
 
 * A request that does not change the set of roles is checked as before.
-* Every added role must exist and, when `Customer.OrganizationRolesWhitelist` (organizations) or `Customer.MembershipRolesWhitelist` (memberships) is set, be on that list. Otherwise the request fails with 400.
-* The caller must be allowed to assign or remove every added or removed role: the platform permission `platform:security:update:role`, optionally limited to some roles with its role scope, with the platform's rule that a caller cannot grant more user management access than it has. Otherwise the request fails with 403. Administrators pass.
-* When the access token is issued, organization roles that `Customer.OrganizationRolesWhitelist` (when set) does not allow give no permissions.
+* Every added role must exist and, when `Customer.OrganizationRolesWhitelist` (organizations) or `Customer.MembershipRolesWhitelist` (memberships) is saved in the platform settings, be on that list (by role id or role name). Otherwise the request fails with 400. The platform-level value is used: an organization membership has no store.
+* The caller must be allowed to assign or remove every added or removed role: the platform permission `platform:security:update:role`, optionally limited to some roles with its role scope, with the platform's rule that a caller cannot grant more user management access than it has. Otherwise the request fails with 403 and the reasons. Administrators pass.
+* A membership update whose body has no `roles` clears the stored roles, as before, and is therefore checked as a removal of those roles. Send the stored roles to keep them.
+* When the access token is issued, organization roles that a saved `Customer.OrganizationRolesWhitelist` does not allow give no permissions. The list is matched on the role id and the role's own name, not on the role name stored with the organization.
 
 Grant `platform:security:update:role` (scoped to the roles they may hand out) to support or organization maintainers who manage organization roles through the API or the admin UI. Server-side code that saves members through `IMemberService` is not affected.
 

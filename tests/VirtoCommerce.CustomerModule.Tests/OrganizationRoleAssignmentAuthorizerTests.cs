@@ -131,6 +131,18 @@ public class OrganizationRoleAssignmentAuthorizerTests
     }
 
     [Fact]
+    public async Task MembershipWhitelist_NotSaved_DefaultValuesDoNotLimitRoles()
+    {
+        // The descriptor's default values apply to invitations; saving roles through the API is limited only by a saved list
+        _membershipWhitelist = null;
+
+        var result = await CreateAuthorizer().CheckMembershipRolesAsync(_principal, [], [_admin.Id]);
+
+        Assert.True(result.Succeeded);
+        Assert.NotEmpty(ModuleConstants.Settings.General.MembershipRolesWhitelist.AllowedValues);
+    }
+
+    [Fact]
     public async Task GetAllowedOrganizationRoleIdsAsync_ReturnsTheWhitelist()
     {
         _organizationWhitelist = [_buyer.Name];
@@ -144,7 +156,9 @@ public class OrganizationRoleAssignmentAuthorizerTests
     {
         _settingsManager
             .Setup(x => x.GetObjectSettingAsync(descriptor.Name, null, null))
-            .ReturnsAsync(() => new ObjectSettingEntry(descriptor) { AllowedValues = values().Cast<object>().ToArray() });
+            .ReturnsAsync(() => values() == null
+                ? new ObjectSettingEntry(descriptor)
+                : new ObjectSettingEntry(descriptor) { Id = descriptor.Name, AllowedValues = values().Cast<object>().ToArray() });
     }
 
     private OrganizationRoleAssignmentAuthorizer CreateAuthorizer()

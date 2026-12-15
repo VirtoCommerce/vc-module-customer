@@ -97,12 +97,19 @@ public class OrganizationRoleAssignmentAuthorizer(
         }
     }
 
+    /// <summary>
+    /// The whitelist saved in the platform settings. The descriptor's default values (for example the default membership roles
+    /// offered in invitations) do not limit roles saved through the API: only a list an administrator saved does.
+    /// </summary>
     protected virtual async Task<IList<string>> GetWhitelistAsync(SettingDescriptor descriptor)
     {
         var setting = await settingsManager.GetObjectSettingAsync(descriptor.Name);
-        var allowedValues = setting?.AllowedValues ?? descriptor.AllowedValues;
+        if (setting?.Id == null)
+        {
+            return [];
+        }
 
-        return (allowedValues ?? [])
+        return (setting.AllowedValues ?? [])
             .Select(x => x?.ToString())
             .Where(x => !x.IsNullOrEmpty())
             .ToList();

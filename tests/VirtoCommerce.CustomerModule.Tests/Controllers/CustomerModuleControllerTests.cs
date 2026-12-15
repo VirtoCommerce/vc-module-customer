@@ -224,7 +224,7 @@ public class CustomerModuleControllerTests
         var result = await GetController().UpdateOrganization(OrganizationWithRoles("role-admin"));
 
         // Assert
-        Assert.IsType<ForbidResult>(result.Result);
+        AssertForbidden(result.Result);
         VerifyNotSaved();
         _roleAuthorizerMock.Verify(x => x.CheckOrganizationRolesAsync(It.IsAny<ClaimsPrincipal>(),
             It.Is<IEnumerable<string>>(stored => !stored.Any()), It.Is<IEnumerable<string>>(added => added.Single() == "role-admin")), Times.Once);
@@ -268,7 +268,7 @@ public class CustomerModuleControllerTests
         var result = await GetController().UpdateMember(OrganizationWithRoles("role-admin"));
 
         // Assert
-        Assert.IsType<ForbidResult>(result);
+        AssertForbidden(result);
         VerifyNotSaved();
     }
 
@@ -282,7 +282,7 @@ public class CustomerModuleControllerTests
         var result = await GetController().BulkCreateOrganizations([OrganizationWithRoles("role-admin")]);
 
         // Assert
-        Assert.IsType<ForbidResult>(result.Result);
+        AssertForbidden(result.Result);
         VerifyNotSaved();
     }
 
@@ -299,7 +299,7 @@ public class CustomerModuleControllerTests
         var result = await GetController().PatchOrganization(OrgId, patch);
 
         // Assert
-        Assert.IsType<ForbidResult>(result);
+        AssertForbidden(result);
         VerifyNotSaved();
     }
 
@@ -315,6 +315,100 @@ public class CustomerModuleControllerTests
         // Assert
         Assert.IsType<NoContentResult>(result.Result);
         _memberServiceMock.Verify(x => x.SaveChangesAsync(It.IsAny<Member[]>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task UpdateOrganization_Denied_Returns403_WithTheReasons()
+    {
+        // Arrange
+        SetupStoredOrganizations(new Organization { Id = OrgId, Roles = [] });
+        _roleCheck = RoleAssignmentCheckResult.Denied("Assigning role 'Admin' requires platform:security:update:role.");
+
+        // Act
+        var result = await GetController().UpdateOrganization(OrganizationWithRoles("role-admin"));
+
+        // Assert
+        var objectResult = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status403Forbidden, objectResult.StatusCode);
+        var body = Assert.IsType<VirtoCommerce.Platform.Core.Security.SecurityResult>(objectResult.Value);
+        Assert.Contains("Assigning role 'Admin' requires platform:security:update:role.", body.Errors);
+    }
+
+    [Fact]
+    public async Task CreateOrganization_WithRoles_IsChecked()
+    {
+        _roleCheck = RoleAssignmentCheckResult.Denied("not allowed");
+
+        var result = await GetController().CreateOrganization(OrganizationWithRoles("role-admin"));
+
+        AssertForbidden(result.Result);
+        VerifyNotSaved();
+    }
+
+    [Fact]
+    public async Task BulkUpdateOrganizations_ChangedRoles_AreChecked()
+    {
+        SetupStoredOrganizations(new Organization { Id = OrgId, Roles = [] });
+        _roleCheck = RoleAssignmentCheckResult.Denied("not allowed");
+
+        var result = await GetController().BulkUpdateOrganizations([OrganizationWithRoles("role-admin")]);
+
+        AssertForbidden(result.Result);
+        VerifyNotSaved();
+    }
+
+    [Fact]
+    public async Task CreateMember_OrganizationWithRoles_IsChecked()
+    {
+        _roleCheck = RoleAssignmentCheckResult.Invalid("Role 'role-admin' is not found.");
+
+        var result = await GetController().CreateMember(OrganizationWithRoles("role-admin"));
+
+        Assert.IsType<BadRequestObjectResult>(result.Result);
+        VerifyNotSaved();
+    }
+
+    [Fact]
+    public async Task BulkCreateMembers_OrganizationWithRoles_IsChecked()
+    {
+        _roleCheck = RoleAssignmentCheckResult.Denied("not allowed");
+
+        var result = await GetController().BulkCreateMembers([new Contact { Id = ContactId, Organizations = [OrgId] }, OrganizationWithRoles("role-admin")]);
+
+        AssertForbidden(result.Result);
+        VerifyNotSaved();
+    }
+
+    [Fact]
+    public async Task BulkUpdateMembers_OrganizationWithChangedRoles_IsChecked()
+    {
+        SetupStoredOrganizations(new Organization { Id = OrgId, Roles = [] });
+        _roleCheck = RoleAssignmentCheckResult.Denied("not allowed");
+
+        var result = await GetController().BulkUpdateMembers([OrganizationWithRoles("role-admin")]);
+
+        AssertForbidden(result);
+        VerifyNotSaved();
+    }
+
+    [Fact]
+    public async Task PatchMember_OrganizationWithAddedRole_IsChecked()
+    {
+        SetupStoredMember(new Organization { Id = OrgId, Roles = [] }, memberType: null);
+        _roleCheck = RoleAssignmentCheckResult.Denied("not allowed");
+        var patch = new JsonPatchDocument<Member>();
+        patch.Operations.Add(new Microsoft.AspNetCore.JsonPatch.Operations.Operation<Member>("add", "/roles/-", from: null, value: new OrganizationRole { RoleId = "role-admin" }));
+
+        var result = await GetController().PatchMember(OrgId, patch);
+
+        AssertForbidden(result);
+        VerifyNotSaved();
+    }
+
+    private static void AssertForbidden(IActionResult result)
+    {
+        var objectResult = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status403Forbidden, objectResult.StatusCode);
     }
 
     private static Organization OrganizationWithRoles(params string[] roleIds)

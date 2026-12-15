@@ -113,6 +113,47 @@ public class OrganizationIdClaimProviderTests
         Assert.Equal(expectAdminPermission, permissions.Contains("platform:security:update"));
     }
 
+    [Theory]
+    // The stored role name is written by the client: a matching name does not make a role allowed
+    [InlineData("Purchasing agent", false, false)]
+    // A role the membership itself holds stays effective
+    [InlineData("Administrator role", true, true)]
+    public async Task SetClaimsAsync_WhitelistIsMatchedOnTheRealRole(string storedRoleName, bool membershipHasRole, bool expectAdminPermission)
+    {
+        // Arrange
+        var user = new ApplicationUser { Id = UserId, MemberId = MemberId };
+        _memberServiceMock.Setup(s => s.GetByIdAsync(MemberId, null, null))
+            .ReturnsAsync(new Contact { Id = MemberId, Organizations = [OrgId] });
+        _memberServiceMock.Setup(s => s.GetByIdAsync(OrgId, null, nameof(Organization)))
+            .ReturnsAsync(new Organization { Id = OrgId, Roles = [new OrganizationRole { RoleId = "role-admin", RoleName = storedRoleName }] });
+        var membership = new OrganizationMembership
+        {
+            OrganizationId = OrgId,
+            Status = ModuleConstants.MembershipStatuses.Approved,
+            Roles = membershipHasRole ? [new OrganizationMembershipRole { RoleId = "role-admin" }] : [],
+        };
+        _membershipServiceMock
+            .Setup(s => s.SearchAsync(It.Is<OrganizationMembershipSearchCriteria>(c => c.UserId == UserId && c.OrganizationId == OrgId), It.IsAny<bool>()))
+            .ReturnsAsync(new OrganizationMembershipSearchResult { Results = [membership] });
+        _membershipServiceMock
+            .Setup(s => s.GetRolesByUserAndOrgAsync(OrgId, It.IsAny<OrganizationMembership>()))
+            .ReturnsAsync([new OrganizationRole { RoleId = "role-admin" }]);
+        SetupRole("role-admin", "Administrator role", "platform:security:update");
+
+        var roleAuthorizer = new Mock<IOrganizationRoleAssignmentAuthorizer>();
+        roleAuthorizer.Setup(x => x.GetAllowedOrganizationRoleIdsAsync()).ReturnsAsync(["Purchasing agent"]);
+
+        var principal = new ClaimsPrincipal(new ClaimsIdentity());
+        var provider = new OrganizationIdClaimProvider(_memberServiceMock.Object, _membershipServiceMock.Object, () => _roleManagerMock.Object, roleAuthorizer.Object);
+
+        // Act
+        await provider.SetClaimsAsync(principal, BuildContext(OrgId, user));
+
+        // Assert
+        var permissions = principal.FindAll(VirtoCommerce.Platform.Core.PlatformConstants.Security.Claims.PermissionClaimType).Select(x => x.Value).ToList();
+        Assert.Equal(expectAdminPermission, permissions.Contains("platform:security:update"));
+    }
+
     private void SetupRole(string id, string name, string permission)
     {
         var role = new Role { Id = id, Name = name };

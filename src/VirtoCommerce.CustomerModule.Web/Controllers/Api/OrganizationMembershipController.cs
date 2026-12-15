@@ -151,15 +151,11 @@ public class OrganizationMembershipController(
             return null;
         }
 
+        // Resolved per request rather than injected: the controller's public constructor stays as it is for subclasses
         var roleAuthorizer = HttpContext.RequestServices.GetRequiredService<IOrganizationRoleAssignmentAuthorizer>();
         var result = await roleAuthorizer.CheckMembershipRolesAsync(User, storedRoleIds, newRoleIds);
 
-        if (!result.IsValid)
-        {
-            return BadRequest(string.Join(" ", result.Errors));
-        }
-
-        return result.IsAllowed ? null : Forbid();
+        return this.GetErrorResult(result);
     }
 
     /// <summary>Locks a membership — user cannot sign in to this organization.</summary>

@@ -98,8 +98,9 @@ public class OrganizationIdClaimProvider(
     }
 
     /// <summary>
-    /// Roles of the organization that Customer.OrganizationRolesWhitelist (when set) does not allow. They give no permissions,
-    /// unless the membership itself has the role.
+    /// Roles of the organization that Customer.OrganizationRolesWhitelist (when saved) does not allow. They give no permissions,
+    /// unless the membership itself has the role. The list is matched on the role id and on the name of the role in the role
+    /// manager, never on the role name stored with the organization, which the client writes.
     /// </summary>
     private async Task<HashSet<string>> GetNotAllowedOrganizationRoleIdsAsync(string organizationId, OrganizationMembership membership)
     {
@@ -112,12 +113,24 @@ public class OrganizationIdClaimProvider(
         var organization = await memberService.GetByIdAsync(organizationId, memberType: nameof(Organization)) as Organization;
         var membershipRoleIds = (membership?.Roles ?? []).Select(x => x.RoleId).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        return (organization?.Roles ?? [])
-            .Where(x => !allowedRoleIds.Contains(x.RoleId, StringComparer.OrdinalIgnoreCase) &&
-                        !allowedRoleIds.Contains(x.RoleName, StringComparer.OrdinalIgnoreCase) &&
-                        !membershipRoleIds.Contains(x.RoleId))
-            .Select(x => x.RoleId)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var notAllowedRoleIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var roleManager = roleManagerFactory();
+
+        foreach (var roleId in (organization?.Roles ?? []).Select(x => x.RoleId).Where(x => !string.IsNullOrEmpty(x)))
+        {
+            if (membershipRoleIds.Contains(roleId) || allowedRoleIds.Contains(roleId, StringComparer.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var role = await roleManager.FindByIdAsync(roleId);
+            if (role == null || !allowedRoleIds.Contains(role.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                notAllowedRoleIds.Add(roleId);
+            }
+        }
+
+        return notAllowedRoleIds;
     }
 
     private async Task AddRolePermissionsAsync(ClaimsIdentity identity, IList<string> roleIds, HashSet<string> existingPermissions)

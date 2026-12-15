@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
@@ -54,7 +55,8 @@ public class OrganizationMembershipControllerTests
         var result = await controller.Update("m1", body);
 
         // Assert
-        Assert.IsType<ForbidResult>(result.Result);
+        var objectResult = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status403Forbidden, objectResult.StatusCode);
         _membershipServiceMock.Verify(x => x.SaveChangesAsync(It.IsAny<IList<OrganizationMembership>>()), Times.Never);
     }
 
@@ -76,6 +78,43 @@ public class OrganizationMembershipControllerTests
         // Assert
         Assert.IsType<BadRequestObjectResult>(result.Result);
         _membershipServiceMock.Verify(x => x.SaveChangesAsync(It.IsAny<IList<OrganizationMembership>>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Update_UnchangedRoles_DoesNotCheckRoles_AndSaves()
+    {
+        // Arrange
+        _membershipServiceMock
+            .Setup(x => x.GetAsync(It.Is<IList<string>>(ids => ids.Contains("m1")), It.IsAny<string>(), It.IsAny<bool>()))
+            .ReturnsAsync([new OrganizationMembership { Id = "m1", UserId = "user-1", OrganizationId = "org-1", Status = "Approved", Roles = [new OrganizationMembershipRole { RoleId = "role-buyer" }] }]);
+        var roleAuthorizer = new Mock<IOrganizationRoleAssignmentAuthorizer>(MockBehavior.Strict);
+
+        var controller = CreateController(roleAuthorizer.Object);
+        var body = new OrganizationMembership { Status = "Approved", Roles = [new OrganizationMembershipRole { RoleId = "ROLE-BUYER" }] };
+
+        // Act
+        await controller.Update("m1", body);
+
+        // Assert
+        _membershipServiceMock.Verify(x => x.SaveChangesAsync(It.IsAny<IList<OrganizationMembership>>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Update_BodyWithoutRoles_RemovesTheStoredRoles_AndIsChecked()
+    {
+        // A body without "roles" deserializes to an empty list and clears the stored roles: that is a removal
+        _membershipServiceMock
+            .Setup(x => x.GetAsync(It.Is<IList<string>>(ids => ids.Contains("m1")), It.IsAny<string>(), It.IsAny<bool>()))
+            .ReturnsAsync([new OrganizationMembership { Id = "m1", UserId = "user-1", OrganizationId = "org-1", Status = "Approved", Roles = [new OrganizationMembershipRole { RoleId = "role-buyer" }] }]);
+        var roleAuthorizer = new Mock<IOrganizationRoleAssignmentAuthorizer>();
+        roleAuthorizer
+            .Setup(x => x.CheckMembershipRolesAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<IEnumerable<string>>(), It.Is<IEnumerable<string>>(roles => !roles.Any())))
+            .ReturnsAsync(RoleAssignmentCheckResult.Denied("not allowed"));
+
+        var result = await CreateController(roleAuthorizer.Object).Update("m1", new OrganizationMembership { Status = "Approved" });
+
+        var objectResult = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status403Forbidden, objectResult.StatusCode);
     }
 
     private OrganizationMembershipController CreateController(IOrganizationRoleAssignmentAuthorizer roleAuthorizer)
