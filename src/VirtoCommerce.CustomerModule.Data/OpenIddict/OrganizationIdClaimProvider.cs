@@ -124,7 +124,7 @@ public class OrganizationIdClaimProvider(
     /// <summary>
     /// The roles among <paramref name="roleIds"/> whose own name (from the role manager) is not on <paramref name="allowedRoleIds"/>.
     /// </summary>
-    private async Task<HashSet<string>> GetRolesNotAllowedByNameAsync(IList<string> roleIds, IList<string> allowedRoleIds)
+    private async Task<HashSet<string>> GetRolesNotAllowedByNameAsync(List<string> roleIds, IList<string> allowedRoleIds)
     {
         var notAllowedRoleIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (roleIds.Count == 0)
