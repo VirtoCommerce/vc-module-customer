@@ -113,16 +113,28 @@ public class OrganizationIdClaimProvider(
         var organization = await memberService.GetByIdAsync(organizationId, memberType: nameof(Organization)) as Organization;
         var membershipRoleIds = (membership?.Roles ?? []).Select(x => x.RoleId).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        var candidateRoleIds = (organization?.Roles ?? [])
+            .Select(x => x.RoleId)
+            .Where(x => !string.IsNullOrEmpty(x) && !membershipRoleIds.Contains(x) && !allowedRoleIds.Contains(x, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+
+        return await GetRolesNotAllowedByNameAsync(candidateRoleIds, allowedRoleIds);
+    }
+
+    /// <summary>
+    /// The roles among <paramref name="roleIds"/> whose own name (from the role manager) is not on <paramref name="allowedRoleIds"/>.
+    /// </summary>
+    private async Task<HashSet<string>> GetRolesNotAllowedByNameAsync(IList<string> roleIds, IList<string> allowedRoleIds)
+    {
         var notAllowedRoleIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using var roleManager = roleManagerFactory();
-
-        foreach (var roleId in (organization?.Roles ?? []).Select(x => x.RoleId).Where(x => !string.IsNullOrEmpty(x)))
+        if (roleIds.Count == 0)
         {
-            if (membershipRoleIds.Contains(roleId) || allowedRoleIds.Contains(roleId, StringComparer.OrdinalIgnoreCase))
-            {
-                continue;
-            }
+            return notAllowedRoleIds;
+        }
 
+        using var roleManager = roleManagerFactory();
+        foreach (var roleId in roleIds)
+        {
             var role = await roleManager.FindByIdAsync(roleId);
             if (role == null || !allowedRoleIds.Contains(role.Name, StringComparer.OrdinalIgnoreCase))
             {
