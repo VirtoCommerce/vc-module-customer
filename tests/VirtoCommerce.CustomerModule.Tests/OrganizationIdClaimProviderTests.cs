@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Identity;
@@ -79,8 +80,49 @@ public class OrganizationIdClaimProviderTests
         Assert.Equal(OrgId, principal.FindFirstValue(Claims.OrganizationId));
     }
 
+    [Theory]
+    [InlineData(new string[0], true)]
+    [InlineData(new[] { "Purchasing agent" }, false)]
+    public async Task SetClaimsAsync_OrganizationRoleNotOnTheWhitelist_GivesNoPermissions(string[] whitelist, bool expectAdminPermission)
+    {
+        // Arrange
+        var user = new ApplicationUser { Id = UserId, MemberId = MemberId };
+        _memberServiceMock.Setup(s => s.GetByIdAsync(MemberId, null, null))
+            .ReturnsAsync(new Contact { Id = MemberId, Organizations = [OrgId] });
+        _memberServiceMock.Setup(s => s.GetByIdAsync(OrgId, null, nameof(Organization)))
+            .ReturnsAsync(new Organization { Id = OrgId, Roles = [new OrganizationRole { RoleId = "role-admin", RoleName = "Administrator role" }] });
+        _membershipServiceMock
+            .Setup(s => s.GetRolesByUserAndOrgAsync(OrgId, It.IsAny<OrganizationMembership>()))
+            .ReturnsAsync([new OrganizationRole { RoleId = "role-admin" }, new OrganizationRole { RoleId = "role-buyer" }]);
+
+        SetupRole("role-admin", "Administrator role", "platform:security:update");
+        SetupRole("role-buyer", "Purchasing agent", "order:read");
+
+        var roleAuthorizer = new Mock<IOrganizationRoleAssignmentAuthorizer>();
+        roleAuthorizer.Setup(x => x.GetAllowedOrganizationRoleIdsAsync()).ReturnsAsync(whitelist);
+
+        var principal = new ClaimsPrincipal(new ClaimsIdentity());
+        var provider = new OrganizationIdClaimProvider(_memberServiceMock.Object, _membershipServiceMock.Object, () => _roleManagerMock.Object, roleAuthorizer.Object);
+
+        // Act
+        await provider.SetClaimsAsync(principal, BuildContext(OrgId, user));
+
+        // Assert
+        var permissions = principal.FindAll(VirtoCommerce.Platform.Core.PlatformConstants.Security.Claims.PermissionClaimType).Select(x => x.Value).ToList();
+        Assert.Contains("order:read", permissions);
+        Assert.Equal(expectAdminPermission, permissions.Contains("platform:security:update"));
+    }
+
+    private void SetupRole(string id, string name, string permission)
+    {
+        var role = new Role { Id = id, Name = name };
+        _roleManagerMock.Setup(x => x.FindByIdAsync(id)).ReturnsAsync(role);
+        _roleManagerMock.Setup(x => x.GetClaimsAsync(role))
+            .ReturnsAsync([new Claim(VirtoCommerce.Platform.Core.PlatformConstants.Security.Claims.PermissionClaimType, permission)]);
+    }
+
     private OrganizationIdClaimProvider GetProvider() =>
-        new(_memberServiceMock.Object, _membershipServiceMock.Object, () => _roleManagerMock.Object);
+        new(_memberServiceMock.Object, _membershipServiceMock.Object, () => _roleManagerMock.Object, Mock.Of<IOrganizationRoleAssignmentAuthorizer>());
 
     private static TokenRequestContext BuildContext(string orgId, ApplicationUser user)
     {

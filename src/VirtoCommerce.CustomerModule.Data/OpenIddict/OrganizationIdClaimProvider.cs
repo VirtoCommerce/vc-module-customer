@@ -21,8 +21,18 @@ namespace VirtoCommerce.CustomerModule.Data.OpenIddict;
 public class OrganizationIdClaimProvider(
     IMemberService memberService,
     IOrganizationMembershipSearchService organizationMembershipSearchService,
-    Func<RoleManager<Role>> roleManagerFactory) : ITokenClaimProvider
+    Func<RoleManager<Role>> roleManagerFactory,
+    IOrganizationRoleAssignmentAuthorizer roleAssignmentAuthorizer) : ITokenClaimProvider
 {
+    [Obsolete("Use the constructor with IOrganizationRoleAssignmentAuthorizer", DiagnosticId = "VC0014", UrlFormat = "https://docs.virtocommerce.org/products/products-virto3-versions")]
+    public OrganizationIdClaimProvider(
+        IMemberService memberService,
+        IOrganizationMembershipSearchService organizationMembershipSearchService,
+        Func<RoleManager<Role>> roleManagerFactory)
+        : this(memberService, organizationMembershipSearchService, roleManagerFactory, roleAssignmentAuthorizer: null)
+    {
+    }
+
     public virtual async Task SetClaimsAsync(ClaimsPrincipal principal, TokenRequestContext context)
     {
         var organizationId = await GetOrganizationId(context);
@@ -79,8 +89,35 @@ public class OrganizationIdClaimProvider(
         }
 
         var orgScopedRoles = await organizationMembershipSearchService.GetRolesByUserAndOrgAsync(organizationId, membership);
+        var notAllowedRoleIds = await GetNotAllowedOrganizationRoleIdsAsync(organizationId, membership);
 
-        return orgScopedRoles.Select(r => r.RoleId).ToList();
+        return orgScopedRoles
+            .Select(r => r.RoleId)
+            .Where(x => !notAllowedRoleIds.Contains(x))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Roles of the organization that Customer.OrganizationRolesWhitelist (when set) does not allow. They give no permissions,
+    /// unless the membership itself has the role.
+    /// </summary>
+    private async Task<HashSet<string>> GetNotAllowedOrganizationRoleIdsAsync(string organizationId, OrganizationMembership membership)
+    {
+        var allowedRoleIds = roleAssignmentAuthorizer == null ? null : await roleAssignmentAuthorizer.GetAllowedOrganizationRoleIdsAsync();
+        if (allowedRoleIds.IsNullOrEmpty())
+        {
+            return [];
+        }
+
+        var organization = await memberService.GetByIdAsync(organizationId, memberType: nameof(Organization)) as Organization;
+        var membershipRoleIds = (membership?.Roles ?? []).Select(x => x.RoleId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return (organization?.Roles ?? [])
+            .Where(x => !allowedRoleIds.Contains(x.RoleId, StringComparer.OrdinalIgnoreCase) &&
+                        !allowedRoleIds.Contains(x.RoleName, StringComparer.OrdinalIgnoreCase) &&
+                        !membershipRoleIds.Contains(x.RoleId))
+            .Select(x => x.RoleId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     private async Task AddRolePermissionsAsync(ClaimsIdentity identity, IList<string> roleIds, HashSet<string> existingPermissions)
