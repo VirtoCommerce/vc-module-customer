@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.JsonPatch;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.DependencyInjection;
 using VirtoCommerce.CoreModule.Core.Common;
 using VirtoCommerce.CustomerModule.Core;
 using VirtoCommerce.CustomerModule.Core.Model;
@@ -172,6 +173,12 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
                 return Forbid();
             }
 
+            var roleCheckResult = await CheckOrganizationRoleChangesAsync([member]);
+            if (roleCheckResult != null)
+            {
+                return roleCheckResult;
+            }
+
             if (HasDefaultBillingAndShippingAddress(member, out var actionResult))
             {
                 return actionResult;
@@ -199,6 +206,12 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
             {
                 return Forbid();
             }
+
+            var roleCheckResult = await CheckOrganizationRoleChangesAsync(members);
+            if (roleCheckResult != null)
+            {
+                return roleCheckResult;
+            }
             await _memberService.SaveChangesAsync(members);
             var retVal = await _memberService.GetByIdsAsync(members.Select(m => m.Id).ToArray(), null, members.Select(m => m.MemberType).Distinct().ToArray());
 
@@ -218,6 +231,12 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
             if (!(await AuthorizeAsync(member, ModuleConstants.Security.Permissions.Update)).Succeeded)
             {
                 return Forbid();
+            }
+
+            var roleCheckResult = await CheckOrganizationRoleChangesAsync([member]);
+            if (roleCheckResult != null)
+            {
+                return roleCheckResult;
             }
 
             if (HasDefaultBillingAndShippingAddress(member, out var actionResult))
@@ -241,6 +260,12 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
             if (!(await AuthorizeAsync(members, ModuleConstants.Security.Permissions.Update)).Succeeded)
             {
                 return Forbid();
+            }
+
+            var roleCheckResult = await CheckOrganizationRoleChangesAsync(members);
+            if (roleCheckResult != null)
+            {
+                return roleCheckResult;
             }
             await _memberService.SaveChangesAsync(members);
             return NoContent();
@@ -577,6 +602,12 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
             {
                 return Forbid();
             }
+
+            var roleCheckResult = await CheckOrganizationRoleChangesAsync([organization]);
+            if (roleCheckResult != null)
+            {
+                return roleCheckResult;
+            }
             await _memberService.SaveChangesAsync([organization]);
             return Ok(organization);
         }
@@ -595,6 +626,12 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
                 return Forbid();
             }
 
+            var roleCheckResult = await CheckOrganizationRoleChangesAsync(organizations);
+            if (roleCheckResult != null)
+            {
+                return roleCheckResult;
+            }
+
             await _memberService.SaveChangesAsync(organizations);
             return NoContent();
         }
@@ -611,6 +648,12 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
             {
                 return Forbid();
             }
+
+            var roleCheckResult = await CheckOrganizationRoleChangesAsync([organization]);
+            if (roleCheckResult != null)
+            {
+                return roleCheckResult;
+            }
             await _memberService.SaveChangesAsync([organization]);
             return NoContent();
         }
@@ -626,6 +669,12 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
             if (!(await AuthorizeAsync(organizations, ModuleConstants.Security.Permissions.Update)).Succeeded)
             {
                 return Forbid();
+            }
+
+            var roleCheckResult = await CheckOrganizationRoleChangesAsync(organizations);
+            if (roleCheckResult != null)
+            {
+                return roleCheckResult;
             }
             await _memberService.SaveChangesAsync(organizations);
             return NoContent();
@@ -975,7 +1024,67 @@ namespace VirtoCommerce.CustomerModule.Web.Controllers.Api
                 return (null, Forbid());
             }
 
+            if (member is Organization storedOrganization && patchedMember is Organization patchedOrganization)
+            {
+                var roleCheckResult = await CheckOrganizationRolesAsync(storedOrganization, patchedOrganization);
+                if (roleCheckResult != null)
+                {
+                    return (null, roleCheckResult);
+                }
+            }
+
             return (patchedMember, null);
+        }
+
+        /// <summary>
+        /// Checks the organizations among <paramref name="members"/> whose roles are sent: roles of an organization add permissions to
+        /// its members' tokens, so changing them needs the right to assign those roles. Returns null when every change is allowed.
+        /// </summary>
+        private async Task<ActionResult> CheckOrganizationRoleChangesAsync(IEnumerable<Member> members)
+        {
+            var organizations = members.OfType<Organization>().Where(x => x.Roles != null).ToList();
+            if (organizations.Count == 0)
+            {
+                return null;
+            }
+
+            var ids = organizations.Where(x => !x.IsTransient()).Select(x => x.Id).Distinct().ToArray();
+            var storedOrganizations = ids.Length == 0
+                ? []
+                : (await _memberService.GetByIdsAsync(ids, null, [nameof(Organization)])).OfType<Organization>().ToList();
+
+            foreach (var organization in organizations)
+            {
+                var stored = storedOrganizations.FirstOrDefault(x => x.Id.EqualsIgnoreCase(organization.Id));
+                var result = await CheckOrganizationRolesAsync(stored, organization);
+                if (result != null)
+                {
+                    return result;
+                }
+            }
+
+            return null;
+        }
+
+        private async Task<ActionResult> CheckOrganizationRolesAsync(Organization stored, Organization organization)
+        {
+            if (organization.Roles == null)
+            {
+                return null;
+            }
+
+            var storedRoleIds = stored?.Roles?.Select(x => x.RoleId).ToList() ?? [];
+            var newRoleIds = organization.Roles.Select(x => x.RoleId).ToList();
+            if (storedRoleIds.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(newRoleIds))
+            {
+                return null;
+            }
+
+            // Resolved per request rather than injected: the controller's public constructor stays as it is for subclasses
+            var roleAuthorizer = HttpContext.RequestServices.GetRequiredService<IOrganizationRoleAssignmentAuthorizer>();
+            var result = await roleAuthorizer.CheckOrganizationRolesAsync(User, storedRoleIds, newRoleIds);
+
+            return this.GetErrorResult(result);
         }
 
         /// <summary>
