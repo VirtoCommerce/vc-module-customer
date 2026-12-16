@@ -21,8 +21,18 @@ namespace VirtoCommerce.CustomerModule.Data.OpenIddict;
 public class OrganizationIdClaimProvider(
     IMemberService memberService,
     IOrganizationMembershipSearchService organizationMembershipSearchService,
-    Func<RoleManager<Role>> roleManagerFactory) : ITokenClaimProvider
+    Func<RoleManager<Role>> roleManagerFactory,
+    IOrganizationRoleAssignmentAuthorizer roleAssignmentAuthorizer) : ITokenClaimProvider
 {
+    [Obsolete("Use the constructor with IOrganizationRoleAssignmentAuthorizer", DiagnosticId = "VC0014", UrlFormat = "https://docs.virtocommerce.org/products/products-virto3-versions")]
+    public OrganizationIdClaimProvider(
+        IMemberService memberService,
+        IOrganizationMembershipSearchService organizationMembershipSearchService,
+        Func<RoleManager<Role>> roleManagerFactory)
+        : this(memberService, organizationMembershipSearchService, roleManagerFactory, roleAssignmentAuthorizer: null)
+    {
+    }
+
     public virtual async Task SetClaimsAsync(ClaimsPrincipal principal, TokenRequestContext context)
     {
         var organizationId = await GetOrganizationId(context);
@@ -79,8 +89,60 @@ public class OrganizationIdClaimProvider(
         }
 
         var orgScopedRoles = await organizationMembershipSearchService.GetRolesByUserAndOrgAsync(organizationId, membership);
+        var notAllowedRoleIds = await GetNotAllowedOrganizationRoleIdsAsync(organizationId, membership);
 
-        return orgScopedRoles.Select(r => r.RoleId).ToList();
+        return orgScopedRoles
+            .Select(r => r.RoleId)
+            .Where(x => !notAllowedRoleIds.Contains(x))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Roles of the organization that Customer.OrganizationRolesWhitelist (when saved) does not allow. They give no permissions,
+    /// unless the membership itself has the role. The list is matched on the role id and on the name of the role in the role
+    /// manager, never on the role name stored with the organization, which the client writes.
+    /// </summary>
+    private async Task<HashSet<string>> GetNotAllowedOrganizationRoleIdsAsync(string organizationId, OrganizationMembership membership)
+    {
+        var allowedRoleIds = roleAssignmentAuthorizer == null ? null : await roleAssignmentAuthorizer.GetAllowedOrganizationRoleIdsAsync();
+        if (allowedRoleIds.IsNullOrEmpty())
+        {
+            return [];
+        }
+
+        var organization = await memberService.GetByIdAsync(organizationId, memberType: nameof(Organization)) as Organization;
+        var membershipRoleIds = (membership?.Roles ?? []).Select(x => x.RoleId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var candidateRoleIds = (organization?.Roles ?? [])
+            .Select(x => x.RoleId)
+            .Where(x => !string.IsNullOrEmpty(x) && !membershipRoleIds.Contains(x) && !allowedRoleIds.Contains(x, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+
+        return await GetRolesNotAllowedByNameAsync(candidateRoleIds, allowedRoleIds);
+    }
+
+    /// <summary>
+    /// The roles among <paramref name="roleIds"/> whose own name (from the role manager) is not on <paramref name="allowedRoleIds"/>.
+    /// </summary>
+    private async Task<HashSet<string>> GetRolesNotAllowedByNameAsync(List<string> roleIds, IList<string> allowedRoleIds)
+    {
+        var notAllowedRoleIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (roleIds.Count == 0)
+        {
+            return notAllowedRoleIds;
+        }
+
+        using var roleManager = roleManagerFactory();
+        foreach (var roleId in roleIds)
+        {
+            var role = await roleManager.FindByIdAsync(roleId);
+            if (role == null || !allowedRoleIds.Contains(role.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                notAllowedRoleIds.Add(roleId);
+            }
+        }
+
+        return notAllowedRoleIds;
     }
 
     private async Task AddRolePermissionsAsync(ClaimsIdentity identity, IList<string> roleIds, HashSet<string> existingPermissions)

@@ -140,6 +140,7 @@ namespace VirtoCommerce.CustomerModule.Web
 
             serviceCollection.AddTransient<IInviteCustomerService, InviteCustomerService>();
             serviceCollection.AddTransient<ICompanyMemberRoleService, CompanyMemberRoleService>();
+            serviceCollection.AddTransient<IOrganizationRoleAssignmentAuthorizer, OrganizationRoleAssignmentAuthorizer>();
             serviceCollection.AddTransient<IAddressService, AddressService>();
             serviceCollection.AddTransient<IAddressSearchService, AddressSearchService>();
         }
