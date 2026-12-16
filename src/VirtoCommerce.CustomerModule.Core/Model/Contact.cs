@@ -67,7 +67,8 @@ namespace VirtoCommerce.CustomerModule.Core.Model
 
             result.Organizations = Organizations?.ToList();
             result.AssociatedOrganizations = AssociatedOrganizations?.ToList();
-            result.SecurityAccounts = SecurityAccounts?.ToList();
+            // The accounts too: a change to the clone must not reach the original, which may be the cached instance
+            result.SecurityAccounts = SecurityAccounts?.Select(x => (ApplicationUser)x?.Clone()).ToList();
 
             return result;
         }
