@@ -22,6 +22,8 @@ angular.module('virtoCommerce.customerModule')
                     }
 
                     var pageSize = 20;
+                    // With a whitelist the role search is read in large pages, so one request usually covers all roles
+                    var whitelistPageSize = 1000;
                     var requestToken = 0;
                     var lastKeyword = null;
                     var lastFetchedRoles = [];
@@ -64,7 +66,9 @@ angular.module('virtoCommerce.customerModule')
 
                     // With a whitelist, the allowed roles can be on any page of the role search, so all pages are loaded
                     function loadRoles(keyword, token, skip, loaded) {
-                        roles.search({ keyword: keyword, skip: skip, take: pageSize }).$promise.then(function (data) {
+                        var take = whitelist.length ? whitelistPageSize : pageSize;
+
+                        roles.search({ keyword: keyword, skip: skip, take: take }).$promise.then(function (data) {
                             if (token !== requestToken) {
                                 return;
                             }
@@ -72,8 +76,8 @@ angular.module('virtoCommerce.customerModule')
                             var page = data.results || [];
                             loaded = loaded.concat(page);
 
-                            if (whitelist.length && page.length === pageSize && loaded.length < (data.totalCount || Infinity)) {
-                                loadRoles(keyword, token, skip + pageSize, loaded);
+                            if (whitelist.length && page.length === take && loaded.length < (data.totalCount || Infinity)) {
+                                loadRoles(keyword, token, skip + take, loaded);
                                 return;
                             }
 
