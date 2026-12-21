@@ -64,7 +64,7 @@ angular.module('virtoCommerce.customerModule')
 
                     // With a whitelist, the allowed roles can be on any page of the role search, so all pages are loaded
                     function loadRoles(keyword, token, skip, loaded) {
-                        return roles.search({ keyword: keyword, skip: skip, take: pageSize }).$promise.then(function (data) {
+                        roles.search({ keyword: keyword, skip: skip, take: pageSize }).$promise.then(function (data) {
                             if (token !== requestToken) {
                                 return;
                             }
@@ -73,7 +73,8 @@ angular.module('virtoCommerce.customerModule')
                             loaded = loaded.concat(page);
 
                             if (whitelist.length && page.length === pageSize && loaded.length < (data.totalCount || Infinity)) {
-                                return loadRoles(keyword, token, skip + pageSize, loaded);
+                                loadRoles(keyword, token, skip + pageSize, loaded);
+                                return;
                             }
 
                             lastFetchedRoles = filterByWhitelist(loaded);
