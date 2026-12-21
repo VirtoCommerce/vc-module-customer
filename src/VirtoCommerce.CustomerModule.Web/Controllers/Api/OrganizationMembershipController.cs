@@ -1,8 +1,11 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using VirtoCommerce.CustomerModule.Core;
 using VirtoCommerce.CustomerModule.Core.Model;
 using VirtoCommerce.CustomerModule.Core.Services;
@@ -81,6 +84,13 @@ public class OrganizationMembershipController(
     public async Task<ActionResult<OrganizationMembership>> Create([FromBody] OrganizationMembership membership)
     {
         membership.Id = null;
+
+        var roleCheckResult = await CheckRoleChangesAsync([], membership);
+        if (roleCheckResult != null)
+        {
+            return roleCheckResult;
+        }
+
         await membershipService.SaveChangesAsync([membership]);
         var createdMembership = (await membershipService.GetAsync([membership.Id])).FirstOrDefault();
 
@@ -112,9 +122,40 @@ public class OrganizationMembershipController(
         membership.UserId = existing.UserId;
         membership.OrganizationId = existing.OrganizationId;
 
+        var roleCheckResult = await CheckRoleChangesAsync(existing.Roles, membership);
+        if (roleCheckResult != null)
+        {
+            return roleCheckResult;
+        }
+
         await membershipService.SaveChangesAsync([membership]);
 
         return Ok(membership);
+    }
+
+    /// <summary>
+    /// Membership roles add permissions to the member's token in the organization, so changing them needs the right to assign
+    /// those roles. Returns null when the change is allowed.
+    /// </summary>
+    private async Task<ActionResult> CheckRoleChangesAsync(IEnumerable<OrganizationMembershipRole> storedRoles, OrganizationMembership membership)
+    {
+        if (membership.Roles == null)
+        {
+            return null;
+        }
+
+        var storedRoleIds = (storedRoles ?? []).Select(x => x.RoleId).ToList();
+        var newRoleIds = membership.Roles.Select(x => x.RoleId).ToList();
+        if (storedRoleIds.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(newRoleIds))
+        {
+            return null;
+        }
+
+        // Resolved per request rather than injected: the controller's public constructor stays as it is for subclasses
+        var roleAuthorizer = HttpContext.RequestServices.GetRequiredService<IOrganizationRoleAssignmentAuthorizer>();
+        var result = await roleAuthorizer.CheckMembershipRolesAsync(User, storedRoleIds, newRoleIds);
+
+        return this.GetErrorResult(result);
     }
 
     /// <summary>Locks a membership — user cannot sign in to this organization.</summary>
