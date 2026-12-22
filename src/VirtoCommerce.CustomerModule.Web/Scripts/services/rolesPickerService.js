@@ -21,9 +21,12 @@ angular.module('virtoCommerce.customerModule')
                         }
                     }
 
+                    var pageSize = 20;
+                    // With a whitelist the role search is read in large pages, so one request usually covers all roles
+                    var whitelistPageSize = 1000;
                     var requestToken = 0;
+                    var lastKeyword = null;
                     var lastFetchedRoles = [];
-                    var lastUnfilteredRoles = [];
 
                     function isRoleAvailable(role) {
                         var selected = (options.getSelectedRoles() || []).map(function (r) {
@@ -55,25 +58,45 @@ angular.module('virtoCommerce.customerModule')
                     }
 
                     function reapplyWhitelist() {
-                        lastFetchedRoles = filterByWhitelist(lastUnfilteredRoles);
-                        updateAvailableRoles();
+                        // A whitelist that arrives after the first search needs all pages, not the first one
+                        if (lastKeyword !== null) {
+                            refresh(lastKeyword);
+                        }
+                    }
+
+                    // With a whitelist, the allowed roles can be on any page of the role search, so all pages are loaded
+                    function loadRoles(keyword, token, skip, loaded) {
+                        var take = whitelist.length ? whitelistPageSize : pageSize;
+
+                        roles.search({ keyword: keyword, skip: skip, take: take }).$promise.then(function (data) {
+                            if (token !== requestToken) {
+                                return;
+                            }
+
+                            var page = data.results || [];
+                            loaded = loaded.concat(page);
+
+                            // Rely on totalCount when present, so a server that caps take below the page size does not cut the list
+                            var hasMore = typeof data.totalCount === 'number' ? page.length > 0 && loaded.length < data.totalCount : page.length === take;
+
+                            if (whitelist.length && hasMore) {
+                                loadRoles(keyword, token, skip + page.length, loaded);
+                                return;
+                            }
+
+                            lastFetchedRoles = filterByWhitelist(loaded);
+                            updateAvailableRoles();
+                        });
+                    }
+
+                    function refresh(keyword) {
+                        requestToken++;
+                        lastKeyword = keyword || '';
+                        loadRoles(lastKeyword, requestToken, 0, []);
                     }
 
                     return {
-                        refresh: function (keyword) {
-                            requestToken++;
-                            var token = requestToken;
-
-                            roles.search({ keyword: keyword || '', take: 20 }).$promise.then(function (data) {
-                                if (token !== requestToken) {
-                                    return;
-                                }
-
-                                lastUnfilteredRoles = data.results || [];
-                                lastFetchedRoles = filterByWhitelist(lastUnfilteredRoles);
-                                updateAvailableRoles();
-                            });
-                        },
+                        refresh: refresh,
 
                         syncAvailableRoles: updateAvailableRoles,
 
