@@ -76,8 +76,11 @@ angular.module('virtoCommerce.customerModule')
                             var page = data.results || [];
                             loaded = loaded.concat(page);
 
-                            if (whitelist.length && page.length === take && loaded.length < (data.totalCount || Infinity)) {
-                                loadRoles(keyword, token, skip + take, loaded);
+                            // Rely on totalCount when present, so a server that caps take below the page size does not cut the list
+                            var hasMore = typeof data.totalCount === 'number' ? page.length > 0 && loaded.length < data.totalCount : page.length === take;
+
+                            if (whitelist.length && hasMore) {
+                                loadRoles(keyword, token, skip + page.length, loaded);
                                 return;
                             }
 
