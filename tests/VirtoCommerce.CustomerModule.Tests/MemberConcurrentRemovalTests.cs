@@ -4,14 +4,17 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Transactions;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using VirtoCommerce.CustomerModule.Data.Model;
 using VirtoCommerce.CustomerModule.Data.Repositories;
 using VirtoCommerce.CustomerModule.Data.SqlServer;
+using VirtoCommerce.Platform.Core.Domain;
 using VirtoCommerce.Platform.Core.Modularity;
 using Xunit;
 
@@ -21,6 +24,8 @@ public class MemberConcurrentRemovalTests
 {
     private const int DeadlockVictim = 1205;
     private const int CommandTimeout = -2;
+    private const string LowPriority = "SET DEADLOCK_PRIORITY LOW";
+    private const string NormalPriority = "SET DEADLOCK_PRIORITY NORMAL";
     private const string UnusedConnectionString = "Server=unused;Database=unused";
     private const string ConnectionStringVariable = "CustomerTests__SqlServer";
 
@@ -126,6 +131,115 @@ public class MemberConcurrentRemovalTests
         Assert.Equal(1, calls);
     }
 
+    [Fact]
+    public async Task CommitRemovalAsync_DefaultImplementation_CommitsUnitOfWork()
+    {
+        var unitOfWork = new Mock<IUnitOfWork>();
+        var repository = new Mock<IMemberRepository>();
+        repository.Setup(x => x.UnitOfWork).Returns(unitOfWork.Object);
+        repository.Setup(x => x.CommitRemovalAsync()).CallBase();
+
+        await repository.Object.CommitRemovalAsync();
+
+        unitOfWork.Verify(x => x.CommitAsync(), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CustomerRepository_ResolvedFromContainer_UsesRegisteredStrategy(bool registered)
+    {
+        var strategy = new Mock<IMemberRemovalStrategy>();
+        var services = new ServiceCollection();
+        services.AddDbContext<CustomerDbContext, CountingDbContext>();
+        services.AddTransient<ICustomerRepository, CustomerRepository>();
+
+        if (registered)
+        {
+            services.AddTransient(_ => strategy.Object);
+        }
+
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        scope.ServiceProvider.GetRequiredService<ICustomerRepository>().CommitRemovalAsync();
+
+        strategy.Verify(x => x.CommitAsync(It.IsAny<CustomerDbContext>(), It.IsAny<Func<Task>>()), registered ? Times.Once : Times.Never);
+    }
+
+    [Fact]
+    public async Task SqlServerStrategy_NoDeadlock_CommitsOnceWithLowPriority()
+    {
+        var connection = new RecordingDbConnection();
+        await using var dbContext = CreateRecordingContext(connection);
+
+        await new TestRemovalStrategy().CommitAsync(dbContext, () => SaveAsync(connection));
+
+        Assert.Equal(["BEGIN", LowPriority, "SAVE", "COMMIT"], connection.Log);
+    }
+
+    [Fact]
+    public async Task SqlServerStrategy_RepeatedDeadlocks_RollsBackAndRaisesPriority()
+    {
+        var connection = new RecordingDbConnection();
+        await using var dbContext = CreateRecordingContext(connection);
+        var calls = 0;
+
+        await new TestRemovalStrategy().CommitAsync(dbContext, () => ++calls <= 3 ? throw CreateSqlException(DeadlockVictim) : SaveAsync(connection));
+
+        Assert.Equal(
+            [
+                "BEGIN", LowPriority, "ROLLBACK",
+                "BEGIN", LowPriority, "ROLLBACK",
+                "BEGIN", LowPriority, "ROLLBACK",
+                "BEGIN", NormalPriority, "SAVE", "COMMIT",
+            ],
+            connection.Log);
+    }
+
+    [Fact]
+    public async Task SqlServerStrategy_EndlessDeadlocks_ThrowsOriginalExceptionAfterRetryLimit()
+    {
+        var connection = new RecordingDbConnection();
+        await using var dbContext = CreateRecordingContext(connection);
+        var deadlock = new DbUpdateException("Deadlock", CreateSqlException(DeadlockVictim));
+        var calls = 0;
+
+        var exception = await Assert.ThrowsAsync<DbUpdateException>(() => new TestRemovalStrategy().CommitAsync(dbContext, () =>
+        {
+            calls++;
+            return Task.FromException(deadlock);
+        }));
+
+        Assert.Same(deadlock, exception);
+        Assert.Equal(7, calls);
+        Assert.DoesNotContain("COMMIT", connection.Log);
+    }
+
+    [Fact]
+    public async Task SqlServerStrategy_OpenTransaction_CommitsWithoutOwnTransaction()
+    {
+        var connection = new RecordingDbConnection();
+        await using var dbContext = CreateRecordingContext(connection);
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+
+        await new TestRemovalStrategy().CommitAsync(dbContext, () => SaveAsync(connection));
+
+        Assert.Equal(["BEGIN", "SAVE"], connection.Log);
+    }
+
+    [Fact]
+    public async Task SqlServerStrategy_AmbientTransaction_CommitsWithoutOwnTransaction()
+    {
+        var connection = new RecordingDbConnection();
+        await using var dbContext = CreateRecordingContext(connection);
+        using var scope = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled);
+
+        await new TestRemovalStrategy().CommitAsync(dbContext, () => SaveAsync(connection));
+
+        Assert.Equal(["SAVE"], connection.Log);
+    }
+
     /// <summary>
     /// Requires SQL Server: set the connection string in the <c>CustomerTests__SqlServer</c> environment variable.
     /// The test creates a temporary database and deletes it.
@@ -219,6 +333,17 @@ public class MemberConcurrentRemovalTests
         return new CustomerDbContext(options);
     }
 
+    private static CustomerDbContext CreateRecordingContext(RecordingDbConnection connection)
+    {
+        return new CustomerDbContext(new DbContextOptionsBuilder<CustomerDbContext>().UseSqlServer(connection).Options);
+    }
+
+    private static Task SaveAsync(RecordingDbConnection connection)
+    {
+        connection.Log.Add("SAVE");
+        return Task.CompletedTask;
+    }
+
     private static string NewId()
     {
         return Guid.NewGuid().ToString();
@@ -246,6 +371,25 @@ public class MemberConcurrentRemovalTests
     private static object GetDefaultValue(Type type)
     {
         return type.IsValueType ? Activator.CreateInstance(type) : type == typeof(string) ? string.Empty : null;
+    }
+
+    /// <summary>
+    /// Repeats without delays.
+    /// </summary>
+    private sealed class TestRemovalStrategy : SqlServerMemberRemovalStrategy
+    {
+        protected override IExecutionStrategy CreateExecutionStrategy(CustomerDbContext dbContext)
+        {
+            return new ImmediateExecutionStrategy(dbContext);
+        }
+    }
+
+    private sealed class ImmediateExecutionStrategy(DbContext dbContext) : SqlServerDeadlockRetryingExecutionStrategy(dbContext)
+    {
+        protected override TimeSpan? GetNextDelay(Exception lastException)
+        {
+            return base.GetNextDelay(lastException) is null ? null : TimeSpan.Zero;
+        }
     }
 
     private sealed class CountingDbContext()
