@@ -62,9 +62,10 @@ namespace VirtoCommerce.CustomerModule.Web
 
         public void Initialize(IServiceCollection serviceCollection)
         {
+            var databaseProvider = Configuration.GetValue("DatabaseProvider", "SqlServer");
+
             serviceCollection.AddDbContext<CustomerDbContext>(options =>
             {
-                var databaseProvider = Configuration.GetValue("DatabaseProvider", "SqlServer");
                 var connectionString = Configuration.GetConnectionString(ModuleInfo.Id) ?? Configuration.GetConnectionString("VirtoCommerce");
 
                 switch (databaseProvider)
@@ -81,6 +82,10 @@ namespace VirtoCommerce.CustomerModule.Web
                 }
             });
 
+            if (databaseProvider is not ("MySql" or "PostgreSql"))
+            {
+                serviceCollection.AddTransient<IMemberRemovalStrategy, SqlServerMemberRemovalStrategy>();
+            }
 
             serviceCollection.AddTransient<ICustomerRepository, CustomerRepository>();
             serviceCollection.AddSingleton<Func<ICustomerRepository>>(provider => () => provider.CreateScope().ServiceProvider.GetRequiredService<ICustomerRepository>());

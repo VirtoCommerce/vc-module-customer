@@ -12,8 +12,15 @@ namespace VirtoCommerce.CustomerModule.Data.Repositories
 {
     public abstract class MemberRepositoryBase : DbContextRepositoryBase<CustomerDbContext>, IMemberRepository
     {
+        private readonly IMemberRemovalStrategy _removalStrategy;
+
         protected MemberRepositoryBase(CustomerDbContext dbContext) : base(dbContext)
         {
+        }
+
+        protected MemberRepositoryBase(CustomerDbContext dbContext, IMemberRemovalStrategy removalStrategy) : base(dbContext)
+        {
+            _removalStrategy = removalStrategy;
         }
 
         #region IMemberRepository Members
@@ -68,6 +75,13 @@ namespace VirtoCommerce.CustomerModule.Data.Repositories
         {
             var members = await GetMembersByIdsAsync(ids, null, memberTypes);
             await InnerRemoveMembersAsync(members);
+        }
+
+        public virtual Task CommitRemovalAsync()
+        {
+            return _removalStrategy is null
+                ? UnitOfWork.CommitAsync()
+                : _removalStrategy.CommitAsync(DbContext, UnitOfWork.CommitAsync);
         }
         #endregion
 
