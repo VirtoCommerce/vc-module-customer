@@ -1,0 +1,262 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using VirtoCommerce.CustomerModule.Data.Model;
+using VirtoCommerce.CustomerModule.Data.Repositories;
+using VirtoCommerce.CustomerModule.Data.SqlServer;
+using VirtoCommerce.Platform.Core.Modularity;
+using Xunit;
+
+namespace VirtoCommerce.CustomerModule.Tests;
+
+public class MemberConcurrentRemovalTests
+{
+    private const int DeadlockVictim = 1205;
+    private const int CommandTimeout = -2;
+    private const string UnusedConnectionString = "Server=unused;Database=unused";
+    private const string ConnectionStringVariable = "CustomerTests__SqlServer";
+
+    [Fact]
+    public async Task CommitRemovalAsync_WithoutStrategy_CommitsOnce()
+    {
+        await using var dbContext = new CountingDbContext();
+        using IMemberRepository repository = new CustomerRepository(dbContext);
+
+        await repository.CommitRemovalAsync();
+
+        Assert.Equal(1, dbContext.SaveCount);
+    }
+
+    [Fact]
+    public async Task CommitRemovalAsync_WithStrategy_CommitsThroughStrategy()
+    {
+        await using var dbContext = new CountingDbContext();
+        var strategy = new Mock<IMemberRemovalStrategy>();
+        using IMemberRepository repository = new CustomerRepository(dbContext, strategy.Object);
+
+        await repository.CommitRemovalAsync();
+
+        strategy.Verify(x => x.CommitAsync(dbContext, It.IsAny<Func<Task>>()), Times.Once);
+        Assert.Equal(0, dbContext.SaveCount);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("SqlServer", true)]
+    [InlineData("MySql", false)]
+    [InlineData("PostgreSql", false)]
+    public void Initialize_RegistersRemovalStrategyOnlyForSqlServer(string databaseProvider, bool expected)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string> { ["DatabaseProvider"] = databaseProvider })
+            .Build();
+        var services = new ServiceCollection();
+        var module = new Web.Module { Configuration = configuration, ModuleInfo = new ManifestModuleInfo() };
+
+        module.Initialize(services);
+
+        Assert.Equal(expected, services.Any(x => x.ServiceType == typeof(IMemberRemovalStrategy)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeadlockStrategy_DeadlockVictim_RepeatsOperation(bool wrapped)
+    {
+        await using var dbContext = CreateSqlServerContext(UnusedConnectionString);
+        var strategy = new SqlServerDeadlockRetryingExecutionStrategy(dbContext);
+        var calls = 0;
+
+        await strategy.ExecuteAsync(() =>
+        {
+            calls++;
+
+            if (calls == 1)
+            {
+                var exception = CreateSqlException(DeadlockVictim);
+                throw wrapped ? new InvalidOperationException("Likely due to a transient failure.", exception) : exception;
+            }
+
+            return Task.CompletedTask;
+        });
+
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task DeadlockStrategy_OtherError_DoesNotRepeatOperation()
+    {
+        await using var dbContext = CreateSqlServerContext(UnusedConnectionString);
+        var strategy = new SqlServerDeadlockRetryingExecutionStrategy(dbContext);
+        var calls = 0;
+
+        await Assert.ThrowsAsync<SqlException>(() => strategy.ExecuteAsync(() =>
+        {
+            calls++;
+            return Task.FromException(CreateSqlException(CommandTimeout));
+        }));
+
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task SqlServerStrategy_ConfiguredRetries_KeepsConfiguredStrategy()
+    {
+        var options = new DbContextOptionsBuilder<CustomerDbContext>()
+            .UseSqlServer(UnusedConnectionString, x => x.EnableRetryOnFailure())
+            .Options;
+        await using var dbContext = new CustomerDbContext(options);
+        var calls = 0;
+
+        // The database does not exist, so an attempt to begin a transaction fails the test
+        await new SqlServerMemberRemovalStrategy().CommitAsync(dbContext, () =>
+        {
+            calls++;
+            return Task.CompletedTask;
+        });
+
+        Assert.Equal(1, calls);
+    }
+
+    /// <summary>
+    /// Requires SQL Server: set the connection string in the <c>CustomerTests__SqlServer</c> environment variable.
+    /// The test creates a temporary database and deletes it.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "IntegrationTest")]
+    public async Task CommitRemovalAsync_NeighboringMembersInParallel_DoesNotFail()
+    {
+        const int workersCount = 8;
+        const int roundsCount = 12;
+
+        var connectionString = Environment.GetEnvironmentVariable(ConnectionStringVariable);
+        Assert.SkipWhen(string.IsNullOrEmpty(connectionString), $"The {ConnectionStringVariable} environment variable is not set.");
+
+        connectionString = new SqlConnectionStringBuilder(connectionString)
+        {
+            InitialCatalog = $"CustomerTests_{Guid.NewGuid():N}",
+        }.ConnectionString;
+
+        await using var setupContext = CreateSqlServerContext(connectionString);
+
+        try
+        {
+            await setupContext.Database.MigrateAsync(TestContext.Current.CancellationToken);
+
+            // Act
+            await Task.WhenAll(Enumerable.Range(0, workersCount).Select(async _ =>
+            {
+                for (var i = 0; i < roundsCount; i++)
+                {
+                    await RemoveNeighboringMembersAsync(connectionString);
+                }
+            }));
+
+            // Assert
+            Assert.Equal(0, await setupContext.Set<MemberEntity>().CountAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(0, await setupContext.Set<AddressEntity>().CountAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(0, await setupContext.Set<MemberRelationEntity>().CountAsync(TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            await setupContext.Database.EnsureDeletedAsync(CancellationToken.None);
+        }
+    }
+
+    /// <summary>
+    /// The contact belongs to the third member. Its removal locks the relation and waits for the address of the second member,
+    /// while the removal of the second member locks the address and waits for the relation, because these keys are neighbors.
+    /// </summary>
+    private static async Task RemoveNeighboringMembersAsync(string connectionString)
+    {
+        var prefix = Guid.NewGuid().ToString("N");
+        var contact = new ContactEntity { Id = $"{prefix}-1", FullName = "Contact" };
+        var unrelatedOrganization = new OrganizationEntity { Id = $"{prefix}-2" };
+        var organization = new OrganizationEntity { Id = $"{prefix}-3" };
+
+        contact.MemberRelations = [new MemberRelationEntity { Id = NewId(), AncestorId = organization.Id, DescendantId = contact.Id, RelationType = "Membership" }];
+
+        await using (var dbContext = CreateSqlServerContext(connectionString))
+        {
+            foreach (var member in new MemberEntity[] { organization, unrelatedOrganization, contact })
+            {
+                member.Name = member.Id;
+                member.MemberType = member is ContactEntity ? "Contact" : "Organization";
+                member.Addresses = [new AddressEntity { Id = NewId(), City = "City", CountryCode = "USA", CountryName = "USA", PostalCode = "1", Line1 = "Line", FirstName = "First", LastName = "Last" }];
+                dbContext.Add(member);
+            }
+
+            await dbContext.SaveChangesAsync();
+        }
+
+        await Task.WhenAll(RemoveMemberAsync(connectionString, contact.Id), RemoveMemberAsync(connectionString, unrelatedOrganization.Id));
+        await RemoveMemberAsync(connectionString, organization.Id);
+    }
+
+    private static async Task RemoveMemberAsync(string connectionString, string id)
+    {
+        await using var dbContext = CreateSqlServerContext(connectionString);
+        using IMemberRepository repository = new CustomerRepository(dbContext, new SqlServerMemberRemovalStrategy());
+
+        await repository.RemoveMembersByIdsAsync([id]);
+        await repository.CommitRemovalAsync();
+    }
+
+    private static CustomerDbContext CreateSqlServerContext(string connectionString)
+    {
+        var options = new DbContextOptionsBuilder<CustomerDbContext>()
+            .UseSqlServer(connectionString, x => x.MigrationsAssembly(typeof(SqlServerDataAssemblyMarker).Assembly.GetName().Name))
+            .Options;
+
+        return new CustomerDbContext(options);
+    }
+
+    private static string NewId()
+    {
+        return Guid.NewGuid().ToString();
+    }
+
+    /// <summary>
+    /// SqlException has no public constructor.
+    /// </summary>
+    private static SqlException CreateSqlException(int number)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic;
+
+        var errorConstructor = typeof(SqlError).GetConstructors(flags).OrderBy(x => x.GetParameters().Length).First();
+        var errorArguments = errorConstructor.GetParameters().Select(x => x.Name == "infoNumber" ? number : GetDefaultValue(x.ParameterType)).ToArray();
+        var error = errorConstructor.Invoke(errorArguments);
+
+        var errors = Activator.CreateInstance(typeof(SqlErrorCollection), nonPublic: true);
+        typeof(SqlErrorCollection).GetMethod("Add", flags)!.Invoke(errors, [error]);
+
+        var factory = typeof(SqlException).GetMethod("CreateException", flags, [typeof(SqlErrorCollection), typeof(string)])!;
+
+        return (SqlException)factory.Invoke(null, [errors, string.Empty]);
+    }
+
+    private static object GetDefaultValue(Type type)
+    {
+        return type.IsValueType ? Activator.CreateInstance(type) : type == typeof(string) ? string.Empty : null;
+    }
+
+    private sealed class CountingDbContext()
+        : CustomerDbContext(new DbContextOptionsBuilder<CustomerDbContext>().UseSqlServer(UnusedConnectionString).Options)
+    {
+        public int SaveCount { get; private set; }
+
+        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            SaveCount++;
+            return Task.FromResult(0);
+        }
+    }
+}
