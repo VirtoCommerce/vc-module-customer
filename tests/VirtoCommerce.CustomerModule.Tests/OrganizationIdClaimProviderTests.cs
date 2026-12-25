@@ -8,6 +8,7 @@ using VirtoCommerce.CustomerModule.Core;
 using VirtoCommerce.CustomerModule.Core.Model;
 using VirtoCommerce.CustomerModule.Core.Services;
 using VirtoCommerce.CustomerModule.Data.OpenIddict;
+using VirtoCommerce.CustomerModule.Data.Services;
 using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Platform.Security.OpenIddict;
 using Xunit;
@@ -102,7 +103,7 @@ public class OrganizationIdClaimProviderTests
         roleAuthorizer.Setup(x => x.GetAllowedOrganizationRoleIdsAsync()).ReturnsAsync(whitelist);
 
         var principal = new ClaimsPrincipal(new ClaimsIdentity());
-        var provider = new OrganizationIdClaimProvider(_memberServiceMock.Object, _membershipServiceMock.Object, () => _roleManagerMock.Object, roleAuthorizer.Object);
+        var provider = GetProvider(roleAuthorizer.Object);
 
         // Act
         await provider.SetClaimsAsync(principal, BuildContext(OrgId, user));
@@ -144,7 +145,7 @@ public class OrganizationIdClaimProviderTests
         roleAuthorizer.Setup(x => x.GetAllowedOrganizationRoleIdsAsync()).ReturnsAsync(["Purchasing agent"]);
 
         var principal = new ClaimsPrincipal(new ClaimsIdentity());
-        var provider = new OrganizationIdClaimProvider(_memberServiceMock.Object, _membershipServiceMock.Object, () => _roleManagerMock.Object, roleAuthorizer.Object);
+        var provider = GetProvider(roleAuthorizer.Object);
 
         // Act
         await provider.SetClaimsAsync(principal, BuildContext(OrgId, user));
@@ -163,7 +164,18 @@ public class OrganizationIdClaimProviderTests
     }
 
     private OrganizationIdClaimProvider GetProvider() =>
-        new(_memberServiceMock.Object, _membershipServiceMock.Object, () => _roleManagerMock.Object, Mock.Of<IOrganizationRoleAssignmentAuthorizer>());
+        GetProvider(Mock.Of<IOrganizationRoleAssignmentAuthorizer>());
+
+    private OrganizationIdClaimProvider GetProvider(IOrganizationRoleAssignmentAuthorizer roleAuthorizer)
+    {
+        var organizationAccessService = new OrganizationAccessService(
+            _memberServiceMock.Object,
+            _membershipServiceMock.Object,
+            () => _roleManagerMock.Object,
+            roleAuthorizer);
+
+        return new OrganizationIdClaimProvider(_memberServiceMock.Object, () => _roleManagerMock.Object, organizationAccessService);
+    }
 
     private static TokenRequestContext BuildContext(string orgId, ApplicationUser user)
     {

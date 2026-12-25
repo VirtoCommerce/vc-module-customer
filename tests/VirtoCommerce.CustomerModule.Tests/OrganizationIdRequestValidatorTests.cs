@@ -2,11 +2,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Moq;
 using OpenIddict.Abstractions;
 using VirtoCommerce.CustomerModule.Core.Model;
 using VirtoCommerce.CustomerModule.Core.Services;
 using VirtoCommerce.CustomerModule.Data.OpenIddict;
+using VirtoCommerce.CustomerModule.Data.Services;
 using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Platform.Security.OpenIddict;
 using Xunit;
@@ -399,8 +402,21 @@ public class OrganizationIdRequestValidatorTests
         return new TokenRequestContext { Request = request, User = user };
     }
 
-    private OrganizationIdRequestValidator GetValidator() =>
-        new(_memberServiceMock.Object, _membershipServiceMock.Object);
+    private OrganizationIdRequestValidator GetValidator()
+    {
+        var organizationAccessService = new OrganizationAccessService(
+            _memberServiceMock.Object,
+            _membershipServiceMock.Object,
+            Mock.Of<RoleManager<Role>>,
+            Mock.Of<IOrganizationRoleAssignmentAuthorizer>());
+
+        return new OrganizationIdRequestValidator(
+            _memberServiceMock.Object,
+            _membershipServiceMock.Object,
+            organizationAccessService,
+            Mock.Of<IHttpContextAccessor>(),
+            Mock.Of<UserManager<ApplicationUser>>);
+    }
 
     private static readonly string[] FallbackGrantTypes =
     [
