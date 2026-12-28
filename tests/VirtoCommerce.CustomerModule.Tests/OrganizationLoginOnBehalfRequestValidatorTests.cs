@@ -5,12 +5,14 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Moq;
+using Newtonsoft.Json;
 using OpenIddict.Abstractions;
 using VirtoCommerce.CustomerModule.Core.Model;
 using VirtoCommerce.CustomerModule.Core.Services;
 using VirtoCommerce.CustomerModule.Data.OpenIddict;
 using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Platform.Security.OpenIddict;
+using VirtoCommerce.StoreModule.Core.Security;
 using Xunit;
 using static OpenIddict.Abstractions.OpenIddictConstants.GrantTypes;
 using static VirtoCommerce.CustomerModule.Core.ModuleConstants.MembershipStatuses;
@@ -224,6 +226,36 @@ public class OrganizationLoginOnBehalfRequestValidatorTests
         AssertResult(context, errors, expectedOrganizationId: requestedOrganizationId, expectedErrorCode: null);
     }
 
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, _invalidOrganizationId)]
+    public async Task ValidateAsync_OperatorWithStoreScope_StoreCustomerIsRefusedOnlyWithOrganizationScope(bool hasOrganizationScope, string expectedErrorCode)
+    {
+        // Arrange
+        string[] permittedOrganizationIds = hasOrganizationScope ? [_organizationA] : [];
+        SetupPermittedOrganizations(permittedOrganizationIds);
+        SetupTargetWithoutOrganizations();
+
+        var storePermission = new Permission
+        {
+            Name = SecurityLoginOnBehalf,
+            AssignedScopes = [new StoreSelectedScope { Scope = "store" }],
+        };
+
+        var operatorPrincipal = CreateOperatorPrincipal(_organizationA);
+        operatorPrincipal.AddIdentity(new ClaimsIdentity([storePermission.ToClaim(new JsonSerializerSettings())]));
+        _httpContextAccessor.HttpContext.User = operatorPrincipal;
+
+        var context = CreateContext(Impersonate, requestedOrganizationId: null);
+        var validator = CreateValidator();
+
+        // Act
+        var errors = await validator.ValidateAsync(context);
+
+        // Assert
+        AssertResult(context, errors, expectedOrganizationId: null, expectedErrorCode);
+    }
+
     [Fact]
     public async Task ValidateAsync_OperatorWithoutCurrentOrganization_IsRefused()
     {
@@ -264,6 +296,17 @@ public class OrganizationLoginOnBehalfRequestValidatorTests
         _organizationAccessServiceMock
             .Setup(x => x.GetPermittedOrganizationIdsAsync(_operatorUserId, _operatorMemberId, SecurityLoginOnBehalf))
             .ReturnsAsync(organizationIds);
+    }
+
+    private void SetupTargetWithoutOrganizations()
+    {
+        _memberServiceMock
+            .Setup(x => x.GetByIdAsync(_targetMemberId, responseGroup: null, memberType: null))
+            .ReturnsAsync(new Contact { Id = _targetMemberId, Organizations = [] });
+
+        _organizationAccessServiceMock
+            .Setup(x => x.ResolveOrganizationIdAsync(_targetUserId, It.IsAny<Member>()))
+            .ReturnsAsync((string)null);
     }
 
     private void AddTargetMembership(string organizationId, string status, bool isLocked)
