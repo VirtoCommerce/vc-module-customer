@@ -64,9 +64,10 @@ namespace VirtoCommerce.CustomerModule.Web
 
         public void Initialize(IServiceCollection serviceCollection)
         {
+            var databaseProvider = Configuration.GetValue("DatabaseProvider", "SqlServer");
+
             serviceCollection.AddDbContext<CustomerDbContext>(options =>
             {
-                var databaseProvider = Configuration.GetValue("DatabaseProvider", "SqlServer");
                 var connectionString = Configuration.GetConnectionString(ModuleInfo.Id) ?? Configuration.GetConnectionString("VirtoCommerce");
 
                 switch (databaseProvider)
@@ -82,6 +83,11 @@ namespace VirtoCommerce.CustomerModule.Web
                         break;
                 }
             });
+
+            if (databaseProvider == "SqlServer")
+            {
+                serviceCollection.AddTransient<IMemberRemovalStrategy, SqlServerMemberRemovalStrategy>();
+            }
 
             AbstractTypeFactory<Member>.RegisterType<Organization>().MapToType<OrganizationEntity>();
             AbstractTypeFactory<Member>.RegisterType<Contact>().MapToType<ContactEntity>();

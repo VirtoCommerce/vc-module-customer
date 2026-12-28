@@ -14,6 +14,10 @@ namespace VirtoCommerce.CustomerModule.Data.Repositories
         {
         }
 
+        public CustomerRepository(CustomerDbContext dbContext, IMemberRemovalStrategy removalStrategy) : base(dbContext, removalStrategy)
+        {
+        }
+
         public IQueryable<OrganizationEntity> Organizations => DbContext.Set<OrganizationEntity>();
         public IQueryable<ContactEntity> Contacts => DbContext.Set<ContactEntity>();
         public IQueryable<EmployeeEntity> Employees => DbContext.Set<EmployeeEntity>();

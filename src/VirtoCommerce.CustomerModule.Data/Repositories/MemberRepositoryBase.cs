@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using VirtoCommerce.CustomerModule.Core.Model;
 using VirtoCommerce.CustomerModule.Data.Model;
 using VirtoCommerce.Platform.Core.Common;
@@ -12,8 +14,15 @@ namespace VirtoCommerce.CustomerModule.Data.Repositories
 {
     public abstract class MemberRepositoryBase : DbContextRepositoryBase<CustomerDbContext>, IMemberRepository
     {
+        private readonly IMemberRemovalStrategy _removalStrategy;
+
         protected MemberRepositoryBase(CustomerDbContext dbContext) : base(dbContext)
         {
+        }
+
+        protected MemberRepositoryBase(CustomerDbContext dbContext, IMemberRemovalStrategy removalStrategy) : base(dbContext)
+        {
+            _removalStrategy = removalStrategy;
         }
 
         #region IMemberRepository Members
@@ -69,7 +78,28 @@ namespace VirtoCommerce.CustomerModule.Data.Repositories
             var members = await GetMembersByIdsAsync(ids, null, memberTypes);
             await InnerRemoveMembersAsync(members);
         }
+
+        public virtual Task CommitRemovalAsync()
+        {
+            var removalStrategy = _removalStrategy ?? GetRegisteredRemovalStrategy();
+
+            return removalStrategy is null
+                ? UnitOfWork.CommitAsync()
+                : removalStrategy.CommitAsync(DbContext, UnitOfWork.CommitAsync);
+        }
         #endregion
+
+        /// <summary>
+        /// Derived repositories can use the constructor without the strategy, so it is taken from the services of the application.
+        /// They are not available if the context was not registered with AddDbContext.
+        /// </summary>
+        private IMemberRemovalStrategy GetRegisteredRemovalStrategy()
+        {
+            return DbContext.GetService<IDbContextOptions>()
+                .FindExtension<CoreOptionsExtension>()
+                ?.ApplicationServiceProvider
+                ?.GetService<IMemberRemovalStrategy>();
+        }
 
         public virtual async Task<T[]> InnerGetMembersByIds<T>(string[] ids, string responseGroup = null) where T : MemberEntity
         {

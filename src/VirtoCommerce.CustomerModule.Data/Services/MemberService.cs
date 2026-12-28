@@ -200,7 +200,7 @@ namespace VirtoCommerce.CustomerModule.Data.Services
                 await _eventPublisher.Publish(new MemberChangingEvent(changedEntries));
 
                 await repository.RemoveMembersByIdsAsync(members.Select(m => m.Id).ToArray());
-                await repository.UnitOfWork.CommitAsync();
+                await repository.CommitRemovalAsync();
                 ClearCache(members);
 
                 await _eventPublisher.Publish(new MemberChangedEvent(changedEntries));
