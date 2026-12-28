@@ -80,6 +80,24 @@ public class OrganizationAccessServiceTests
     [Theory]
     [InlineData("")]
     [InlineData(null)]
+    public async Task GetAccessibleOrganizationIdsAsync_EmptyUserId_ReturnsNothing(string userId)
+    {
+        // Arrange
+        string[] organizationIds = [_organizationA, _organizationB];
+        var member = new Contact { Id = _memberId, Organizations = organizationIds };
+
+        var service = CreateService();
+
+        // Act
+        var accessibleOrganizationIds = await service.GetAccessibleOrganizationIdsAsync(userId, member, organizationIds);
+
+        // Assert
+        Assert.Empty(accessibleOrganizationIds);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
     public async Task GetOrganizationScopedRoleIdsAsync_EmptyUserId_DoesNotReturnRolesOfAnotherUser(string userId)
     {
         // Arrange

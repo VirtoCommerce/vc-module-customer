@@ -65,9 +65,9 @@ public class OrganizationAccessService(
 
     public virtual async Task<IReadOnlyCollection<string>> GetAccessibleOrganizationIdsAsync(string userId, Member member, IList<string> organizationIds)
     {
-        if (string.IsNullOrEmpty(userId) || organizationIds.IsNullOrEmpty())
+        if (userId.IsNullOrEmpty() || organizationIds.IsNullOrEmpty())
         {
-            return organizationIds?.ToList() ?? [];
+            return [];
         }
 
         var membershipByOrgId = await GetMembershipByOrganizationIdAsync(userId, organizationIds);
