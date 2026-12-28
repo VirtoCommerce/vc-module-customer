@@ -16,6 +16,11 @@ internal sealed class RecordingDbConnection : DbConnection
 
     public List<string> Log { get; } = [];
 
+    /// <summary>
+    /// Is thrown by the first command that saves changes.
+    /// </summary>
+    public Exception SaveException { get; set; }
+
     [AllowNull]
     public override string ConnectionString { get; set; } = "Server=unused;Database=unused";
     public override string Database => "unused";
@@ -83,7 +88,24 @@ internal sealed class RecordingDbConnection : DbConnection
         public override void Cancel() { }
         public override void Prepare() { }
         public override object ExecuteScalar() => throw new NotSupportedException();
-        protected override DbParameter CreateDbParameter() => throw new NotSupportedException();
-        protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => throw new NotSupportedException();
+        protected override DbParameter CreateDbParameter() => new SqlParameter();
+
+        // EF Core saves changes with a reader and expects one row for each deleted entity
+        protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
+        {
+            connection.Log.Add("SAVE");
+
+            if (connection.SaveException is { } exception)
+            {
+                connection.SaveException = null;
+                throw exception;
+            }
+
+            var result = new DataTable();
+            result.Columns.Add("Affected", typeof(int));
+            result.Rows.Add(1);
+
+            return result.CreateDataReader();
+        }
     }
 }

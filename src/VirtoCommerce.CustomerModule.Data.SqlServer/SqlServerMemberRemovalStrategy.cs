@@ -27,6 +27,8 @@ public class SqlServerMemberRemovalStrategy : IMemberRemovalStrategy
             return;
         }
 
+        var pendingEntries = dbContext.ChangeTracker.Entries().Where(x => x.State != EntityState.Unchanged).ToArray();
+        ExceptionDispatchInfo? notRepeatableException = null;
         var attempt = 0;
 
         try
@@ -36,8 +38,18 @@ public class SqlServerMemberRemovalStrategy : IMemberRemovalStrategy
                 await using var transaction = await dbContext.Database.BeginTransactionAsync();
 
                 await SetDeadlockPriorityAsync(dbContext, attempt++);
-                await commit();
-                await transaction.CommitAsync();
+
+                try
+                {
+                    await commit();
+                    await transaction.CommitAsync();
+                }
+                catch (Exception exception) when (pendingEntries.Any(x => x.State is EntityState.Unchanged or EntityState.Detached))
+                {
+                    // EF Core has already accepted the changes, so a repeat would remove nothing and report success.
+                    // The exception must not leave the operation, because the strategy could repeat it.
+                    notRepeatableException = ExceptionDispatchInfo.Capture(exception);
+                }
             });
         }
         catch (RetryLimitExceededException exception) when (exception.InnerException != null)
@@ -45,6 +57,8 @@ public class SqlServerMemberRemovalStrategy : IMemberRemovalStrategy
             // Callers get the same exception as without the retries
             ExceptionDispatchInfo.Throw(exception.InnerException);
         }
+
+        notRepeatableException?.Throw();
     }
 
     /// <summary>
@@ -61,7 +75,8 @@ public class SqlServerMemberRemovalStrategy : IMemberRemovalStrategy
     /// </summary>
     protected virtual Task SetDeadlockPriorityAsync(CustomerDbContext dbContext, int attempt)
     {
-        // The connection pool resets the priority when the connection is reused
+        // The priority belongs to the session, not to the transaction. The connection pool resets it when the connection is reused,
+        // but if the caller opened the connection, the priority stays until the caller closes it.
         return attempt < _lowPriorityAttempts
             ? dbContext.Database.ExecuteSqlRawAsync("SET DEADLOCK_PRIORITY LOW")
             : dbContext.Database.ExecuteSqlRawAsync("SET DEADLOCK_PRIORITY NORMAL");

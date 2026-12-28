@@ -8,8 +8,7 @@ namespace VirtoCommerce.CustomerSampleModule.Web.Repositories
 {
     public class CustomerSampleRepositoryImpl : CustomerRepository
     {
-        // IMemberRemovalStrategy repeats the removal of members after a SQL Server deadlock. It is not registered for other databases.
-        public CustomerSampleRepositoryImpl(CustomerSampleDbContext dbContext, IMemberRemovalStrategy removalStrategy = null) : base(dbContext, removalStrategy)
+        public CustomerSampleRepositoryImpl(CustomerSampleDbContext dbContext) : base(dbContext)
         {
         }
 

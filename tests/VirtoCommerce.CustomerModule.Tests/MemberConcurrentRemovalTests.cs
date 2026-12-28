@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Transactions;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -147,24 +148,41 @@ public class MemberConcurrentRemovalTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void CustomerRepository_ResolvedFromContainer_UsesRegisteredStrategy(bool registered)
+    public Task CustomerRepository_ResolvedFromContainer_UsesRegisteredStrategy(bool registered)
+    {
+        return VerifyResolvedRepositoryAsync<CustomerRepository>(registered);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task DerivedRepositoryWithOldConstructor_ResolvedFromContainer_UsesRegisteredStrategy(bool registered)
+    {
+        return VerifyResolvedRepositoryAsync<DerivedRepository>(registered);
+    }
+
+    private static async Task VerifyResolvedRepositoryAsync<TRepository>(bool registered)
+        where TRepository : class, ICustomerRepository
     {
         var strategy = new Mock<IMemberRemovalStrategy>();
         var services = new ServiceCollection();
-        services.AddDbContext<CustomerDbContext, CountingDbContext>();
-        services.AddTransient<ICustomerRepository, CustomerRepository>();
+        services.AddDbContext<CustomerDbContext, CountingDbContext>(options => options.UseSqlServer(UnusedConnectionString));
+        services.AddTransient<ICustomerRepository, TRepository>();
 
         if (registered)
         {
             services.AddTransient(_ => strategy.Object);
         }
 
-        using var provider = services.BuildServiceProvider();
-        using var scope = provider.CreateScope();
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
 
-        scope.ServiceProvider.GetRequiredService<ICustomerRepository>().CommitRemovalAsync();
+        await scope.ServiceProvider.GetRequiredService<ICustomerRepository>().CommitRemovalAsync();
 
         strategy.Verify(x => x.CommitAsync(It.IsAny<CustomerDbContext>(), It.IsAny<Func<Task>>()), registered ? Times.Once : Times.Never);
+
+        var dbContext = (CountingDbContext)scope.ServiceProvider.GetRequiredService<CustomerDbContext>();
+        Assert.Equal(registered ? 0 : 1, dbContext.SaveCount);
     }
 
     [Fact]
@@ -214,6 +232,42 @@ public class MemberConcurrentRemovalTests
         Assert.Same(deadlock, exception);
         Assert.Equal(7, calls);
         Assert.DoesNotContain("COMMIT", connection.Log);
+    }
+
+    [Fact]
+    public async Task SqlServerStrategy_DeadlockInSaveChanges_RepeatsPendingRemoval()
+    {
+        var connection = new RecordingDbConnection { SaveException = CreateSqlException(DeadlockVictim) };
+        await using var dbContext = CreateRecordingContext(connection);
+        var member = AttachRemovedMember(dbContext);
+
+        await new TestRemovalStrategy().CommitAsync(dbContext, () => dbContext.SaveChangesAsync());
+
+        Assert.Equal(["BEGIN", LowPriority, "SAVE", "ROLLBACK", "BEGIN", LowPriority, "SAVE", "COMMIT"], connection.Log);
+        Assert.Equal(EntityState.Detached, dbContext.Entry(member).State);
+    }
+
+    /// <summary>
+    /// The changes are already accepted, so a repeat would remove nothing and report success.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SqlServerStrategy_DeadlockAfterSaveChanges_ThrowsWithoutRepeat(bool inInterceptor)
+    {
+        var connection = new RecordingDbConnection();
+        var deadlock = CreateSqlException(DeadlockVictim);
+        await using var dbContext = CreateRecordingContext(connection, inInterceptor ? new ThrowingInterceptor(deadlock) : null);
+        AttachRemovedMember(dbContext);
+
+        var exception = await Assert.ThrowsAsync<SqlException>(() => new TestRemovalStrategy().CommitAsync(dbContext, async () =>
+        {
+            await dbContext.SaveChangesAsync();
+            throw deadlock;
+        }));
+
+        Assert.Same(deadlock, exception);
+        Assert.Equal(["BEGIN", LowPriority, "SAVE", "ROLLBACK"], connection.Log);
     }
 
     [Fact]
@@ -333,9 +387,28 @@ public class MemberConcurrentRemovalTests
         return new CustomerDbContext(options);
     }
 
-    private static CustomerDbContext CreateRecordingContext(RecordingDbConnection connection)
+    private static CustomerDbContext CreateRecordingContext(RecordingDbConnection connection, IInterceptor interceptor = null)
     {
-        return new CustomerDbContext(new DbContextOptionsBuilder<CustomerDbContext>().UseSqlServer(connection).Options);
+        var builder = new DbContextOptionsBuilder<CustomerDbContext>().UseSqlServer(connection);
+
+        if (interceptor != null)
+        {
+            builder.AddInterceptors(interceptor);
+        }
+
+        var dbContext = new CustomerDbContext(builder.Options);
+        dbContext.Database.AutoSavepointsEnabled = false;
+
+        return dbContext;
+    }
+
+    private static OrganizationEntity AttachRemovedMember(CustomerDbContext dbContext)
+    {
+        var member = new OrganizationEntity { Id = NewId() };
+        dbContext.Attach(member);
+        dbContext.Remove(member);
+
+        return member;
     }
 
     private static Task SaveAsync(RecordingDbConnection connection)
@@ -392,9 +465,24 @@ public class MemberConcurrentRemovalTests
         }
     }
 
-    private sealed class CountingDbContext()
-        : CustomerDbContext(new DbContextOptionsBuilder<CustomerDbContext>().UseSqlServer(UnusedConnectionString).Options)
+    private sealed class DerivedRepository(CustomerDbContext dbContext) : CustomerRepository(dbContext);
+
+    private sealed class ThrowingInterceptor(Exception exception) : SaveChangesInterceptor
     {
+        public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+        {
+            throw exception;
+        }
+    }
+
+    private sealed class CountingDbContext(DbContextOptions<CountingDbContext> options)
+        : CustomerDbContext(options)
+    {
+        public CountingDbContext()
+            : this(new DbContextOptionsBuilder<CountingDbContext>().UseSqlServer(UnusedConnectionString).Options)
+        {
+        }
+
         public int SaveCount { get; private set; }
 
         public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
