@@ -1,22 +1,33 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using OpenIddict.Abstractions;
 using VirtoCommerce.CustomerModule.Core;
 using VirtoCommerce.CustomerModule.Core.Extensions;
 using VirtoCommerce.CustomerModule.Core.Model;
 using VirtoCommerce.CustomerModule.Core.Services;
+using VirtoCommerce.Platform.Core.Common;
+using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Platform.Core.Security.SignInLog;
 using VirtoCommerce.Platform.Security.OpenIddict;
 using static OpenIddict.Abstractions.OpenIddictConstants.GrantTypes;
 using static VirtoCommerce.CustomerModule.Core.ModuleConstants.Security;
+using static VirtoCommerce.Platform.Core.PlatformConstants.Security.Claims;
+using static VirtoCommerce.Platform.Core.PlatformConstants.Security.GrantTypes;
+using static VirtoCommerce.Platform.Core.PlatformConstants.Security.Permissions;
 
 namespace VirtoCommerce.CustomerModule.Data.OpenIddict;
 
 public class OrganizationIdRequestValidator(
     IMemberService memberService,
-    IOrganizationMembershipSearchService organizationMembershipSearchService) : ITokenRequestValidator
+    IOrganizationMembershipSearchService organizationMembershipSearchService,
+    IOrganizationAccessService organizationAccessService,
+    IHttpContextAccessor httpContextAccessor,
+    Func<UserManager<ApplicationUser>> userManagerFactory) : ITokenRequestValidator
 {
     public virtual int Priority { get; set; } = 50;
 
@@ -27,16 +38,91 @@ public class OrganizationIdRequestValidator(
             return [];
         }
 
-        var member = await GetMemberAsync(context);
-        var organizationId = await GetOrganizationId(context, member);
+        return IsLoginOnBehalf(context, out var operatorPrincipal)
+            ? await ValidateLoginOnBehalfAsync(context, operatorPrincipal)
+            : await ValidateOrganizationAsync(context);
+    }
 
-        if (string.IsNullOrEmpty(organizationId))
+    private bool IsLoginOnBehalf(TokenRequestContext context, out ClaimsPrincipal operatorPrincipal)
+    {
+        if (context.Request.GrantType == Impersonate)
+        {
+            var isRevert = string.IsNullOrEmpty(context.Request.GetParameter("user_id")?.ToString());
+            operatorPrincipal = isRevert ? null : httpContextAccessor.HttpContext?.User;
+        }
+        else
+        {
+            var hasOperator = !string.IsNullOrEmpty(context.Principal?.FindFirstValue(OperatorUserId));
+            operatorPrincipal = hasOperator ? context.Principal : null;
+        }
+
+        return operatorPrincipal is not null;
+    }
+
+    private async Task<IList<TokenResponse>> ValidateLoginOnBehalfAsync(TokenRequestContext context, ClaimsPrincipal operatorPrincipal)
+    {
+        var permittedOrganizationIds = await GetPermittedOrganizationIdsAsync(operatorPrincipal);
+
+        // An operator with the permission for a store may belong to no organization.
+        if (permittedOrganizationIds.Count == 0)
+        {
+            return await ValidateOrganizationAsync(context);
+        }
+
+        var organizationId = operatorPrincipal.FindFirstValue(Claims.OrganizationId);
+        var requestedOrganizationId = GetRequestedOrganizationId(context).EmptyToNull() ?? organizationId;
+
+        var isOperatorAllowed = requestedOrganizationId.EqualsIgnoreCase(organizationId) &&
+                                permittedOrganizationIds.ContainsIgnoreCase(organizationId);
+
+        if (!isOperatorAllowed)
+        {
+            context.FailureReason = SignInFailureReason.NotAllowed;
+
+            return [ErrorDescriber.InvalidOrganizationId(requestedOrganizationId)];
+        }
+
+        var member = await GetMemberAsync(context);
+        var errors = await ValidateOrganizationAsync(context, member, organizationId, allowFallback: false);
+
+        if (errors.Count == 0)
+        {
+            SetRequestedOrganizationId(context, organizationId);
+        }
+
+        return errors;
+    }
+
+    private async Task<IList<string>> GetPermittedOrganizationIdsAsync(ClaimsPrincipal operatorPrincipal)
+    {
+        var operatorUserId = operatorPrincipal.FindFirstValue(OperatorUserId).EmptyToNull() ?? operatorPrincipal.GetUserId();
+        if (string.IsNullOrEmpty(operatorUserId))
         {
             return [];
         }
 
+        using var userManager = userManagerFactory();
+        var operatorUser = await userManager.FindByIdAsync(operatorUserId);
+
+        return operatorUser is null
+            ? []
+            : await organizationAccessService.GetPermittedOrganizationIdsAsync(operatorUser.Id, operatorUser.MemberId, SecurityLoginOnBehalf);
+    }
+
+    private async Task<IList<TokenResponse>> ValidateOrganizationAsync(TokenRequestContext context)
+    {
+        var member = await GetMemberAsync(context);
+        var organizationId = await GetOrganizationId(context, member);
+
+        return string.IsNullOrEmpty(organizationId)
+            ? []
+            : await ValidateOrganizationAsync(context, member, organizationId, IsOrganizationFallbackAllowed(context));
+    }
+
+    private async Task<IList<TokenResponse>> ValidateOrganizationAsync(
+        TokenRequestContext context, Member member, string organizationId, bool allowFallback)
+    {
         var availableOrganizationIds = GetAvailableOrganizationIds(member);
-        var allowFallback = IsOrganizationFallbackAllowed(context);
 
         var error = availableOrganizationIds.Contains(organizationId)
             ? await ValidateOrganizationAccessAsync(context, member, allowFallback, organizationId, availableOrganizationIds)
@@ -66,8 +152,7 @@ public class OrganizationIdRequestValidator(
             return ErrorDescriber.InvalidOrganizationId(organizationId);
         }
 
-        var accessibleOrganizationIds = await OrganizationAccessResolver.GetAccessibleOrganizationIdsAsync(
-            organizationMembershipSearchService, context.User.Id, member, availableOrganizationIds);
+        var accessibleOrganizationIds = await organizationAccessService.GetAccessibleOrganizationIdsAsync(context.User.Id, member, availableOrganizationIds);
         SetRequestedOrganizationId(context, accessibleOrganizationIds.FirstOrDefault());
 
         return null;
@@ -94,8 +179,7 @@ public class OrganizationIdRequestValidator(
         // Locked/blocked in this one organization must not lock the user out of the others they belong to.
         if (allowFallback)
         {
-            var accessibleOrganizationIds = await OrganizationAccessResolver.GetAccessibleOrganizationIdsAsync(
-                organizationMembershipSearchService, context.User.Id, member, availableOrganizationIds);
+            var accessibleOrganizationIds = await organizationAccessService.GetAccessibleOrganizationIdsAsync(context.User.Id, member, availableOrganizationIds);
             var fallbackOrganizationId = accessibleOrganizationIds.FirstOrDefault();
 
             if (!string.IsNullOrEmpty(fallbackOrganizationId))
@@ -139,7 +223,7 @@ public class OrganizationIdRequestValidator(
             return organizationId;
         }
 
-        return await OrganizationAccessResolver.ResolveOrganizationIdAsync(organizationMembershipSearchService, context.User.Id, member);
+        return await organizationAccessService.ResolveOrganizationIdAsync(context.User.Id, member);
     }
 
     private static string GetRequestedOrganizationId(TokenRequestContext context)

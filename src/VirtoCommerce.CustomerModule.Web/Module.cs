@@ -15,6 +15,7 @@ using VirtoCommerce.CustomerModule.Core.Model;
 using VirtoCommerce.CustomerModule.Core.Notifications;
 using VirtoCommerce.CustomerModule.Core.Services;
 using VirtoCommerce.CustomerModule.Core.Services.Indexed;
+using VirtoCommerce.CustomerModule.Data.Authorization;
 using VirtoCommerce.CustomerModule.Data.ExportImport;
 using VirtoCommerce.CustomerModule.Data.Handlers;
 using VirtoCommerce.CustomerModule.Data.Model;
@@ -49,6 +50,7 @@ using VirtoCommerce.Platform.Security.OpenIddict;
 using VirtoCommerce.SearchModule.Core.Model;
 using VirtoCommerce.SearchModule.Core.Services;
 using VirtoCommerce.StoreModule.Core.Model;
+using static VirtoCommerce.Platform.Core.PlatformConstants.Security.Permissions;
 
 namespace VirtoCommerce.CustomerModule.Web
 {
@@ -86,6 +88,21 @@ namespace VirtoCommerce.CustomerModule.Web
             {
                 serviceCollection.AddTransient<IMemberRemovalStrategy, SqlServerMemberRemovalStrategy>();
             }
+
+            AbstractTypeFactory<Member>.RegisterType<Organization>().MapToType<OrganizationEntity>();
+            AbstractTypeFactory<Member>.RegisterType<Contact>().MapToType<ContactEntity>();
+            AbstractTypeFactory<Member>.RegisterType<Vendor>().MapToType<VendorEntity>();
+            AbstractTypeFactory<Member>.RegisterType<Employee>().MapToType<EmployeeEntity>();
+
+            AbstractTypeFactory<MemberEntity>.RegisterType<ContactEntity>();
+            AbstractTypeFactory<MemberEntity>.RegisterType<OrganizationEntity>();
+            AbstractTypeFactory<MemberEntity>.RegisterType<VendorEntity>();
+            AbstractTypeFactory<MemberEntity>.RegisterType<EmployeeEntity>();
+
+            AbstractTypeFactory<PermissionScope>.RegisterType<AssociatedOrganizationsOnlyScope>();
+            AbstractTypeFactory<PermissionScope>.RegisterType<OrganizationScope>();
+
+            PolymorphJsonConverter.RegisterTypeForDiscriminator(typeof(Member), nameof(Member.MemberType));
 
             serviceCollection.AddTransient<ICustomerRepository, CustomerRepository>();
             serviceCollection.AddSingleton<Func<ICustomerRepository>>(provider => () => provider.CreateScope().ServiceProvider.GetRequiredService<ICustomerRepository>());
@@ -127,6 +144,7 @@ namespace VirtoCommerce.CustomerModule.Web
             serviceCollection.AddTransient<DeleteOrganizationMembershipUserChangedEventHandler>();
 
             serviceCollection.AddTransient<IAuthorizationHandler, CustomerAuthorizationHandler>();
+            serviceCollection.AddTransient<IAuthorizationHandler, OrganizationLoginOnBehalfAuthorizationHandler>();
 
             serviceCollection.AddSingleton<AbstractValidator<Member>, MemberValidator>();
 
@@ -146,6 +164,7 @@ namespace VirtoCommerce.CustomerModule.Web
             serviceCollection.AddTransient<IInviteCustomerService, InviteCustomerService>();
             serviceCollection.AddTransient<ICompanyMemberRoleService, CompanyMemberRoleService>();
             serviceCollection.AddTransient<IOrganizationRoleAssignmentAuthorizer, OrganizationRoleAssignmentAuthorizer>();
+            serviceCollection.AddTransient<IOrganizationAccessService, OrganizationAccessService>();
             serviceCollection.AddTransient<IAddressService, AddressService>();
             serviceCollection.AddTransient<IAddressSearchService, AddressSearchService>();
         }
@@ -153,15 +172,6 @@ namespace VirtoCommerce.CustomerModule.Web
         public void PostInitialize(IApplicationBuilder appBuilder)
         {
             _appBuilder = appBuilder;
-            AbstractTypeFactory<Member>.RegisterType<Organization>().MapToType<OrganizationEntity>();
-            AbstractTypeFactory<Member>.RegisterType<Contact>().MapToType<ContactEntity>();
-            AbstractTypeFactory<Member>.RegisterType<Vendor>().MapToType<VendorEntity>();
-            AbstractTypeFactory<Member>.RegisterType<Employee>().MapToType<EmployeeEntity>();
-
-            AbstractTypeFactory<MemberEntity>.RegisterType<ContactEntity>();
-            AbstractTypeFactory<MemberEntity>.RegisterType<OrganizationEntity>();
-            AbstractTypeFactory<MemberEntity>.RegisterType<VendorEntity>();
-            AbstractTypeFactory<MemberEntity>.RegisterType<EmployeeEntity>();
 
             var settingsRegistrar = appBuilder.ApplicationServices.GetRequiredService<ISettingsRegistrar>();
             settingsRegistrar.RegisterSettings(ModuleConstants.Settings.AllModuleSettings, ModuleInfo.Id);
@@ -177,8 +187,6 @@ namespace VirtoCommerce.CustomerModule.Web
             permissionsRegistrar.RegisterPermissions(ModuleInfo.Id, "Customer", ModuleConstants.Security.Permissions.AllPermissions);
             permissionsRegistrar.RegisterPermissions(ModuleInfo.Id, "OrganizationMembership", ModuleConstants.Security.OrganizationMembershipPermissions.AllPermissions);
 
-            AbstractTypeFactory<PermissionScope>.RegisterType<AssociatedOrganizationsOnlyScope>();
-
             permissionsRegistrar.WithAvailabeScopesForPermissions(new[] {
                 ModuleConstants.Security.Permissions.Create,
                 ModuleConstants.Security.Permissions.Access,
@@ -186,7 +194,7 @@ namespace VirtoCommerce.CustomerModule.Web
                 ModuleConstants.Security.Permissions.Update
             }, new AssociatedOrganizationsOnlyScope());
 
-            PolymorphJsonConverter.RegisterTypeForDiscriminator(typeof(Member), nameof(Member.MemberType));
+            permissionsRegistrar.WithAvailabeScopesForPermissions([SecurityLoginOnBehalf], new OrganizationScope());
 
             appBuilder.RegisterEventHandler<MemberChangedEvent, LogChangesEventHandler>();
             appBuilder.RegisterEventHandler<UserChangedEvent, LogChangesEventHandler>();
