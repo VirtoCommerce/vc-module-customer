@@ -20,7 +20,7 @@ The module provides a complete back-office experience (the **Companies and conta
 * **Dynamic properties & SEO** — all member types support dynamic properties; `Vendor` also ships with SEO widget integration.
 * **Favourite addresses and customer preferences** — per-member preference storage with its own CRUD/search services.
 * **Multi-database support** — ships adapters for SQL Server, MySQL, and PostgreSQL.
-* **Organization-scoped permissions** — `AssociatedOrganizationsOnlyScope` restricts access to members belonging to the caller's organisation.
+* **Organization-scoped permissions** — `AssociatedOrganizationsOnlyScope` restricts access to members belonging to the caller's organisation. `OrganizationScope` limits login on behalf to active members of the operator's current organisation.
 
 ## Architecture
 
@@ -88,7 +88,7 @@ The module also handles `UserChangedEvent`, `UserRoleAddedEvent`, `UserRoleRemov
 * **Member-type registry** — AngularJS `memberTypesResolverService` registers built-in types and exposes the list used by both `member-add` and the filter panel.
 * **Filter-panel extension** — AngularJS `memberListFilterExtensionService` exposes `register(descriptor)`, `unregister(id)`, `clear()`, `getFilters()`. A descriptor declares `id`, `priority`, `templateUrl`, and optional `init(filter)` / `hasActiveFilter(filter)` / `clear(filter)` / `appendKeywordTokens(filter, tokens)` hooks. Snapshots are captured at blade-init, so late registrations show on the next blade open.
 * **Widgets** — dynamic-properties widget on every detail blade; address/email/phone widgets; search-index widget; vendor SEO widget; account-contact widget on user-profile blade.
-* **Permission scope** — `AssociatedOrganizationsOnlyScope` registered with the platform scope resolver.
+* **Permission scopes** — `AssociatedOrganizationsOnlyScope` and `OrganizationScope` registered with the platform scope resolver.
 * **Polymorphic serialisation** — `PolymorphJsonConverter` switches on `Member.MemberType`.
 * **Notification template** — `RegisterCompanyEmailNotification` (extends `EmailNotification`) used by the invite flow.
 
@@ -127,6 +127,10 @@ Registered under scope `Customer`:
 | `customer:invite` | Send customer invitations |
 
 Scope `AssociatedOrganizationsOnlyScope` can be attached to any of the above to limit visibility to members inside the caller's organisations.
+
+Scope `OrganizationScope` can be attached to the platform permission `platform:security:loginOnBehalf`. It works only for a role that the operator has in an organisation: a role of the organisation or of the operator's membership. The operator can then log in on behalf of customers who are active members of the operator's current organisation.
+
+An operator who has this scope in any organisation is always limited to the current organisation, even if another role allows login on behalf of the customers of a store (`StoreSelectedScope`). Do not give `OrganizationScope` and `StoreSelectedScope` to one operator. A role assigned to an organisation applies to all its members.
 
 ### Organization and membership roles
 

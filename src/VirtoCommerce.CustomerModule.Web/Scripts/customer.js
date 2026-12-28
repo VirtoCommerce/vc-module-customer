@@ -594,6 +594,13 @@ angular.module(moduleName, [])
             };
             scopeResolver.register(associatedOrganizationsOnlyScope);
 
+            var organizationScope = {
+                type: 'OrganizationScope',
+                title: 'Only for users of own organization'
+            };
+
+            scopeResolver.register(organizationScope);
+
             $rootScope.$on("loginStatusChanged", function (event, authContext) {
                 if (authContext.isAuthenticated && (authContext.memberId)) {
                     membersApi.get({ id: authContext.memberId }, function (member) {
