@@ -18,6 +18,17 @@ namespace VirtoCommerce.CustomerModule.Data.Repositories
 
         Task<MemberEntity[]> GetMembersByIdsAsync(string[] ids, string responseGroup = null, string[] memberTypes = null);
         Task RemoveMembersByIdsAsync(string[] ids, string[] memberTypes = null);
+
+        /// <summary>
+        /// Saves the changes made by <see cref="RemoveMembersByIdsAsync"/>.
+        /// By default, commits the unit of work.
+        /// </summary>
+        /// <returns></returns>
+        Task CommitRemovalAsync()
+        {
+            return UnitOfWork.CommitAsync();
+        }
+
         Task<IList<AddressEntity>> GetAddressesByIdsAsync(IList<string> ids, string responseGroup);
     }
 }

@@ -98,6 +98,7 @@ namespace VirtoCommerce.CustomerModule.Tests
             //Assert
             Assert.Contains(organizationEntity.Id, contact.Organizations);
             Assert.DoesNotContain(organizationEntity.Id, afterDeleteContact.Organizations);
+            _repositoryMock.Verify(x => x.CommitRemovalAsync(), Times.Once);
         }
 
         [Fact]
