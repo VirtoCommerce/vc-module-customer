@@ -82,7 +82,7 @@ namespace VirtoCommerce.CustomerModule.Web
                 }
             });
 
-            if (databaseProvider is not ("MySql" or "PostgreSql"))
+            if (databaseProvider == "SqlServer")
             {
                 serviceCollection.AddTransient<IMemberRemovalStrategy, SqlServerMemberRemovalStrategy>();
             }
