@@ -37,7 +37,8 @@ public sealed class OrganizationLoginOnBehalfAuthorizationHandler(IOrganizationA
 
     private static bool IsCustomer(ApplicationUser user)
     {
-        return user.UserType.IsNullOrEmpty() ||
-               user.UserType.EqualsIgnoreCase(nameof(UserType.Customer));
+        return !user.IsAdministrator &&
+               (user.UserType.IsNullOrEmpty() ||
+                user.UserType.EqualsIgnoreCase(nameof(UserType.Customer)));
     }
 }
