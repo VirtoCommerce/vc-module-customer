@@ -135,12 +135,15 @@ public class OrganizationLoginOnBehalfAuthorizationHandlerTests
     }
 
     [Theory]
-    [InlineData(nameof(UserType.Customer), true)]
-    [InlineData(null, true)]
-    [InlineData("", true)]
-    [InlineData(nameof(UserType.Manager), false)]
-    [InlineData(nameof(UserType.Administrator), false)]
-    public async Task HandleAsync_TargetAccountType_SucceedsOnlyForCustomer(string userType, bool expectedHasSucceeded)
+    [InlineData(nameof(UserType.Customer), false, true)]
+    [InlineData(null, false, true)]
+    [InlineData("", false, true)]
+    [InlineData(nameof(UserType.Manager), false, false)]
+    [InlineData(nameof(UserType.Administrator), false, false)]
+    [InlineData(nameof(UserType.Customer), true, false)]
+    [InlineData(null, true, false)]
+    [InlineData("", true, false)]
+    public async Task HandleAsync_TargetAccountType_SucceedsOnlyForCustomer(string userType, bool isAdministrator, bool expectedHasSucceeded)
     {
         // Arrange
         SetupRole(SecurityLoginOnBehalf, new OrganizationScope());
@@ -148,7 +151,7 @@ public class OrganizationLoginOnBehalfAuthorizationHandlerTests
         AddMembership(_operatorUserId, _organizationA, Approved, isLocked: false, _roleId);
         SetupMember(_targetMemberId, _organizationA);
 
-        var context = CreateContext(userType);
+        var context = CreateContext(userType, isAdministrator);
         var handler = CreateHandler();
 
         // Act
@@ -243,7 +246,7 @@ public class OrganizationLoginOnBehalfAuthorizationHandlerTests
         _memberships.Add(membership);
     }
 
-    private static AuthorizationHandlerContext CreateContext(string targetUserType)
+    private static AuthorizationHandlerContext CreateContext(string targetUserType, bool isAdministrator = false)
     {
         Claim[] operatorClaims =
         [
@@ -252,7 +255,14 @@ public class OrganizationLoginOnBehalfAuthorizationHandlerTests
         ];
 
         var operatorPrincipal = new ClaimsPrincipal(new ClaimsIdentity(operatorClaims, "test"));
-        var target = new ApplicationUser { Id = _targetUserId, MemberId = _targetMemberId, UserType = targetUserType };
+
+        var target = new ApplicationUser
+        {
+            Id = _targetUserId,
+            MemberId = _targetMemberId,
+            UserType = targetUserType,
+            IsAdministrator = isAdministrator,
+        };
 
         return new AuthorizationHandlerContext([new LoginOnBehalfRequirement()], operatorPrincipal, target);
     }
